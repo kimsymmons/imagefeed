@@ -42,7 +42,7 @@ function fly(src: string, from: Box, to: Box, radius: [number, number], transiti
     },
     transition,
   )
-  return { done: a.finished.then(() => ghost.remove()), stop: () => (a.stop(), ghost.remove()) }
+  return { finished: a.finished, remove: () => ghost.remove(), stop: () => (a.stop(), ghost.remove()) }
 }
 
 export function Detail({
@@ -103,7 +103,10 @@ export function Detail({
     }
     el.style.visibility = 'hidden'
     const f = fly(item.thumb_url, from, el.getBoundingClientRect(), [4, 6], calm.slowSpatial)
-    f.done.then(() => (el.style.visibility = ''))
+    f.finished.then(() => {
+      el.style.visibility = ''
+      f.remove()
+    })
     return () => {
       f.stop()
       el.style.visibility = ''
@@ -120,7 +123,14 @@ export function Detail({
     if (!closing) return
     const el = frame.current
     const quick = fade(150)
-    const fades = [ground.current, chrome.current].filter(Boolean).map((n) => animate(n!, { opacity: 0 }, quick))
+    // Everything but the image goes at once; the feed shows through as the ground fades.
+    layer.current?.querySelectorAll<HTMLElement>('[data-hide-on-close]').forEach((n) => (n.style.visibility = 'hidden'))
+    const fades = [ground.current].filter(Boolean).map((n) => animate(n!, { opacity: 0 }, fade(120)))
+    // The tile reappears under the pointer: no hover effect until the pointer moves.
+    const root = document.documentElement
+    root.dataset.settling = ''
+    const unsettle = () => delete root.dataset.settling
+    window.addEventListener('pointermove', unsettle, { once: true })
     const tile = document.querySelector<HTMLElement>(`[data-feed] [data-image-id="${CSS.escape(item.id)}"]`)
     const box = tile?.getBoundingClientRect()
     const visible = box && box.bottom > 0 && box.top < window.innerHeight
@@ -134,7 +144,12 @@ export function Detail({
     if (el && box && visible && !reduced) {
       const now = el.getBoundingClientRect()
       el.style.visibility = 'hidden'
-      fly(item.thumb_url, now, box, [6, 4], calm.defaultSpatial).done.then(finish)
+      const f = fly(item.thumb_url, now, box, [6, 4], calm.defaultSpatial)
+      f.finished.then(() => {
+        finish()
+        // Remove the copy only once the tile has painted beneath it, so nothing blinks.
+        requestAnimationFrame(() => requestAnimationFrame(f.remove))
+      })
     } else if (el) {
       animate(el, { opacity: 0 }, quick).then(finish)
     } else finish()
@@ -157,7 +172,7 @@ export function Detail({
         transition={fade(250)}
       />
       <div className={styles.content}>
-        <div ref={chrome} className={styles.chromeLayer}>
+        <div ref={chrome} className={styles.chromeLayer} data-hide-on-close>
           <motion.header
             key={`h-${item.id}`}
             className={styles.header}
@@ -189,11 +204,11 @@ export function Detail({
           <motion.ul
             key={`t-${item.id}`}
             className={styles.tags}
+            data-hide-on-close
             aria-label="Tags"
             initial={reduced ? { opacity: 0 } : { x: 24, opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}
             transition={enter(0.18, spring.defaultSpatial, 250)}
-            style={{ opacity: closing ? 0 : undefined }}
           >
             {item.tags.map((t) => (
               <li key={t} className={`${styles.tag} glass`}>
@@ -206,9 +221,10 @@ export function Detail({
         <motion.section
           key={`r-${item.id}`}
           className={styles.related}
+          data-hide-on-close
           aria-label="Related images"
           initial={reduced ? { opacity: 0 } : { y: 80, opacity: 0 }}
-          animate={{ y: 0, opacity: closing ? 0 : 1 }}
+          animate={{ y: 0, opacity: 1 }}
           transition={enter(0.2, spring.slowSpatial, 300)}
         >
           {(related === null || related.length > 0) && (

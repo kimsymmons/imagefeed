@@ -18,10 +18,9 @@
   max-width: 100%; overflow: hidden; text-overflow: ellipsis;
 }
 @media (hover: hover) {
-  .tile:hover .media { scale: 1.03; }
-  .tile:hover .scrim { opacity: 1; }
+  :root:not([data-settling]) .tile:hover .media { scale: 1.03; }
+  :root:not([data-settling]) .tile:hover .scrim { opacity: 1; }
 }
-.tile:focus-visible .scrim { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .tile:hover .media { scale: 1; }
 }

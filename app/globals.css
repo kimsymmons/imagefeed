@@ -21,6 +21,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
+/* Keep the scrollbar space when the detail page locks scrolling, so the feed never shifts. */
+html { scrollbar-gutter: stable; }
 body { font: var(--font); -webkit-font-smoothing: antialiased; min-height: 100vh; }
 button, input { font: var(--font); color: inherit; }
 button { cursor: pointer; }
