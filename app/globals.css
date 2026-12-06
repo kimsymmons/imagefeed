@@ -1,0 +1,81 @@
+/* Tokens: 02-foundations.md §10. Do not add colours. */
+:root {
+  --bg:#0A0A0B; --bg-raised:#101012; --tile-placeholder:#1C1C1F;
+  --text:#E6E6EA; --text-2:#B4B4BA; --text-3:#9696A0; --text-4:#7E7E88; --on-light:#0A0A0C;
+  --glass:rgba(12,12,14,.60); --glass-lite:rgba(12,12,14,.55); --glass-modal:rgba(22,22,24,.72);
+  --fill-1:rgba(230,230,234,.06); --fill-2:rgba(230,230,234,.08); --fill-3:rgba(230,230,234,.10);
+  --fill-4:rgba(230,230,234,.12); --fill-5:rgba(230,230,234,.16);
+  --stroke-btn:rgba(230,230,234,.22); --focus-ring-search:rgba(230,230,234,.35);
+  --hover-scrim:rgba(0,0,0,.28); --scrim:rgba(0,0,0,.70);
+  /* Typeface: Figtree is a stand-in (README open item 1). Change --face only. */
+  --face: var(--font-figtree), Figtree, system-ui, sans-serif;
+  --font: 300 17px/1 var(--face);
+  --blur: blur(24px) saturate(140%);
+  --r-tile:4px; --r-image-lg:6px; --r-hint:16px; --r-menu:20px; --r-dialog-img:24px;
+  --r-panel:28px; --r-modal:40px; --r-full:999px;
+  --gutter:32px; --rail:72px; --col-min:232px; --detail-w:440px;
+  --effects: cubic-bezier(.2,0,0,1);
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: var(--font); -webkit-font-smoothing: antialiased; min-height: 100vh; }
+button, input { font: var(--font); color: inherit; }
+button { cursor: pointer; }
+img { display: block; }
+h1, h2, p { margin: 0; font: inherit; }
+
+.ms {
+  font-family: 'Material Symbols Rounded';
+  font-weight: 300; font-style: normal; line-height: 1;
+  letter-spacing: normal; text-transform: none; white-space: nowrap;
+  display: inline-block; font-feature-settings: 'liga';
+  font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24;
+  -webkit-font-smoothing: antialiased; user-select: none;
+}
+
+.glass {
+  background: var(--glass);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  border: 0;
+}
+
+/* Icon button: rail, header (04 §2) */
+.icon-btn {
+  width: 44px; height: 44px; border: 0; border-radius: var(--r-full);
+  background: transparent; color: var(--text-2);
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background 200ms var(--effects), color 200ms var(--effects);
+}
+.icon-btn:hover { background: var(--fill-2); color: var(--text); }
+.icon-btn[aria-pressed="true"], .icon-btn[aria-expanded="true"] { background: var(--fill-4); color: var(--text); }
+.icon-btn:disabled { cursor: default; opacity: .5; }
+.icon-btn:disabled:hover { background: transparent; color: var(--text-2); }
+
+button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+.lozenge {
+  height: 36px; padding: 0 16px; border-radius: var(--r-full);
+  display: inline-flex; align-items: center; color: var(--text); white-space: nowrap;
+}
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}
+
+/* Expressive springs as CSS linear() easings, generated from lib/motion.ts springCss(). */
+:root {
+  --ease-fast-spatial: linear(0.0000, 0.0292, 0.1046, 0.2099, 0.3314, 0.4580, 0.5814, 0.6955, 0.7966, 0.8823, 0.9520, 1.0060, 1.0455, 1.0720, 1.0876, 1.0942, 1.0938, 1.0883, 1.0794, 1.0684, 1.0565, 1.0446, 1.0333, 1.0232, 1.0144, 1.0072, 1.0014, 0.9971, 0.9941, 0.9922, 0.9912, 0.9910, 0.9914, 0.9921, 0.9931, 0.9942, 0.9953, 0.9964, 0.9974, 0.9983, 1);
+  --dur-fast-spatial: 360ms;
+  --ease-default-spatial: linear(0.0000, 0.0205, 0.0730, 0.1462, 0.2313, 0.3214, 0.4117, 0.4986, 0.5797, 0.6535, 0.7193, 0.7769, 0.8264, 0.8683, 0.9031, 0.9316, 0.9544, 0.9724, 0.9862, 0.9966, 1.0040, 1.0092, 1.0125, 1.0143, 1.0151, 1.0151, 1.0144, 1.0134, 1.0122, 1.0109, 1.0095, 1.0081, 1.0069, 1.0057, 1.0047, 1.0037, 1.0029, 1.0022, 1.0017, 1.0012, 1);
+  --dur-default-spatial: 440ms;
+  --ease-slow-spatial: linear(0.0000, 0.0201, 0.0716, 0.1436, 0.2275, 0.3166, 0.4060, 0.4923, 0.5730, 0.6467, 0.7127, 0.7706, 0.8205, 0.8629, 0.8983, 0.9274, 0.9509, 0.9695, 0.9838, 0.9947, 1.0027, 1.0082, 1.0119, 1.0140, 1.0150, 1.0151, 1.0147, 1.0138, 1.0126, 1.0113, 1.0099, 1.0086, 1.0073, 1.0061, 1.0050, 1.0041, 1.0032, 1.0025, 1.0019, 1.0014, 1);
+  --dur-slow-spatial: 600ms;
+}

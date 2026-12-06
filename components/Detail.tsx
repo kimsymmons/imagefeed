@@ -1,0 +1,198 @@
+'use client'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { animate, motion } from 'motion/react'
+import { api, type ImageDetail, type ImageSummary } from '@/lib/api'
+import { fade, prefersReducedMotion, spring, withDelay } from '@/lib/motion'
+import { Masonry } from './Masonry'
+import { Icon } from './Icon'
+import styles from './Detail.module.css'
+
+export type DetailTarget = { item: ImageSummary; from: DOMRect | null }
+
+/** 04 §7 image width: min(440, (100vh − 172) × w/h). */
+function imageWidth(item: ImageSummary, vh: number) {
+  const r = item.width && item.height ? item.width / item.height : 1
+  return Math.max(120, Math.min(440, (vh - 172) * r))
+}
+
+export function Detail({
+  target,
+  closing,
+  onBack,
+  onOpenRelated,
+  onClosed,
+}: {
+  target: DetailTarget
+  closing: boolean
+  onBack: () => void
+  onOpenRelated: (item: ImageSummary, el: HTMLElement) => void
+  onClosed: () => void
+}) {
+  const { item, from } = target
+  const layer = useRef<HTMLDivElement>(null)
+  const ground = useRef<HTMLDivElement>(null)
+  const chrome = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLDivElement>(null)
+  const backBtn = useRef<HTMLButtonElement>(null)
+  const [vh, setVh] = useState(() => window.innerHeight)
+  const [full, setFull] = useState<ImageDetail | null>(null)
+  const [fullLoaded, setFullLoaded] = useState(false)
+  const [related, setRelated] = useState<ImageSummary[] | null>(null)
+  const reduced = prefersReducedMotion()
+
+  useEffect(() => {
+    const onResize = () => setVh(window.innerHeight)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  // Detail record (original_url) and related images, per subject.
+  useEffect(() => {
+    const ac = new AbortController()
+    setFull(null)
+    setFullLoaded(false)
+    setRelated(null)
+    api.getImage(item.id, ac.signal).then(setFull, (e) => e.name !== 'AbortError' && console.warn('Detail failed', e))
+    api.related(item, { limit: 60, signal: ac.signal }).then(setRelated, (e) => {
+      if (e.name !== 'AbortError') {
+        console.warn('Related failed', e)
+        setRelated([])
+      }
+    })
+    return () => ac.abort()
+  }, [item])
+
+  // Shared-element transition: FLIP from the tile box to the final box (03 §4).
+  useLayoutEffect(() => {
+    layer.current?.scrollTo({ top: 0 })
+    const el = frame.current
+    if (!el) return
+    if (!from || reduced) {
+      animate(el, { opacity: [0, 1] }, fade(200))
+      return
+    }
+    const to = el.getBoundingClientRect()
+    const sx = from.width / to.width
+    const sy = from.height / to.height
+    const a = animate(
+      el,
+      { x: [from.left - to.left, 0], y: [from.top - to.top, 0], scaleX: [sx, 1], scaleY: [sy, 1] },
+      spring.slowSpatial,
+    )
+    return () => a.stop()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.id])
+
+  useEffect(() => {
+    if (!closing) backBtn.current?.focus({ preventScroll: true })
+  }, [closing, item.id])
+
+  // Back: the image returns to its tile; the rest fades (03 §4 step 6).
+  useEffect(() => {
+    if (!closing) return
+    const el = frame.current
+    const quick = fade(150)
+    const fades = [ground.current, chrome.current].filter(Boolean).map((n) => animate(n!, { opacity: 0 }, quick))
+    const tile = document.querySelector<HTMLElement>(`[data-feed] [data-image-id="${CSS.escape(item.id)}"]`)
+    const box = tile?.getBoundingClientRect()
+    const visible = box && box.bottom > 0 && box.top < window.innerHeight
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      onClosed()
+      tile?.focus({ preventScroll: true })
+    }
+    if (el && box && visible && !reduced) {
+      const now = el.getBoundingClientRect()
+      el.style.transformOrigin = '0 0'
+      animate(
+        el,
+        { x: box.left - now.left, y: box.top - now.top, scaleX: box.width / now.width, scaleY: box.height / now.height },
+        spring.fastSpatial,
+      ).then(finish)
+    } else if (el) {
+      animate(el, { opacity: 0 }, quick).then(finish)
+    } else finish()
+    return () => fades.forEach((f) => f.stop())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [closing])
+
+  const w = imageWidth(item, vh)
+  const h = item.width && item.height ? (w * item.height) / item.width : w
+  const enter = (delay: number, spatial: object, ms: number) =>
+    reduced ? { opacity: fade(150, 0) } : { x: withDelay(spatial, delay), y: withDelay(spatial, delay), opacity: fade(ms, delay) }
+
+  return (
+    <div ref={layer} className={styles.layer} role="dialog" aria-modal="true" aria-label={item.title || 'Untitled image'}>
+      <motion.div
+        ref={ground}
+        className={styles.ground}
+        initial={{ opacity: from ? 0 : 1 }}
+        animate={{ opacity: 1 }}
+        transition={fade(250)}
+      />
+      <div className={styles.content}>
+        <div ref={chrome} className={styles.chromeLayer}>
+          <motion.header
+            key={`h-${item.id}`}
+            className={styles.header}
+            initial={reduced ? { opacity: 0 } : { y: -32, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            transition={enter(0.12, spring.defaultSpatial, 250)}
+          >
+            <button ref={backBtn} type="button" className="icon-btn" aria-label="Back to feed" onClick={onBack}>
+              <Icon name="arrow_back" />
+            </button>
+            {/* "···" menu with delete arrives in slice 5 (needs n8n DELETE /images/:id). */}
+          </motion.header>
+        </div>
+
+        <div className={styles.stage}>
+          <div className={styles.spacer} />
+          <div ref={frame} className={styles.frame} style={{ width: w, height: h, transformOrigin: '0 0' }}>
+            <img src={item.thumb_url} alt="" className={styles.img} />
+            {full?.original_url && (
+              <img
+                src={full.original_url}
+                alt={item.title || ''}
+                className={styles.img}
+                style={{ opacity: fullLoaded ? 1 : 0 }}
+                onLoad={() => setFullLoaded(true)}
+              />
+            )}
+          </div>
+          <motion.ul
+            key={`t-${item.id}`}
+            className={styles.tags}
+            aria-label="Tags"
+            initial={reduced ? { opacity: 0 } : { x: 24, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            transition={enter(0.18, spring.defaultSpatial, 250)}
+            style={{ opacity: closing ? 0 : undefined }}
+          >
+            {item.tags.map((t) => (
+              <li key={t} className={`${styles.tag} glass`}>
+                {t}
+              </li>
+            ))}
+          </motion.ul>
+        </div>
+
+        <motion.section
+          key={`r-${item.id}`}
+          className={styles.related}
+          aria-label="Related images"
+          initial={reduced ? { opacity: 0 } : { y: 80, opacity: 0 }}
+          animate={{ y: 0, opacity: closing ? 0 : 1 }}
+          transition={enter(0.2, spring.slowSpatial, 300)}
+        >
+          {related && related.length > 0 && (
+            <Masonry items={related} onOpen={onOpenRelated} label="Related images" />
+          )}
+          {related && related.length === 0 && <p className={styles.none}>No other images share these tags.</p>}
+        </motion.section>
+      </div>
+    </div>
+  )
+}
