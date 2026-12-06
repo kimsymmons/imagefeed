@@ -16,7 +16,13 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     return () => data.subscription.unsubscribe()
   }, [])
 
-  if (!authEnabled) return <>{children}</>
+  if (!authEnabled) {
+    // Only the mock may run without sign-in. Real data always needs Supabase.
+    if (process.env.NEXT_PUBLIC_IMAGEPIPE_SOURCE && process.env.NEXT_PUBLIC_IMAGEPIPE_SOURCE !== 'mock') {
+      return <p style={{ padding: 96, textAlign: 'center', color: 'var(--text-3)' }}>Sign-in is not set up yet.</p>
+    }
+    return <>{children}</>
+  }
   if (session === undefined) return null // the ground only, while the session is read
   if (!session) return <SignIn />
   return <>{children}</>

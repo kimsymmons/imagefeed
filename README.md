@@ -1,6 +1,6 @@
 # imagefeed
 
-Private viewer for the ImagePipe library: screenshots and photos that n8n ingests, classifies, tags and stores in Supabase. Served at `kimsymmons.garden/imagepipe/` from Vercel.
+Private viewer for the ImagePipe library: screenshots and photos that n8n ingests, classifies, tags and stores in Supabase. Served at `images.kimsymmons.garden` from Vercel.
 
 The build spec (seven .md files in the Claude project) is the source of truth. Work is planned in Linear, project **ImagePipe**, one milestone per slice.
 
@@ -9,7 +9,7 @@ The build spec (seven .md files in the Claude project) is the source of truth. W
 ```sh
 npm install
 cp .env.example .env.local   # mock data by default; no keys needed
-npm run dev                  # http://localhost:3000/imagepipe/
+npm run dev                  # http://localhost:3000
 ```
 
 ## Data sources

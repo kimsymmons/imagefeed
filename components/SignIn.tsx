@@ -18,7 +18,7 @@ export function SignIn() {
     setState('sending')
     const { error } = await supabase().auth.signInWithOtp({
       email: email.trim(),
-      options: { emailRedirectTo: `${location.origin}/imagepipe/`, shouldCreateUser: false },
+      options: { emailRedirectTo: `${location.origin}/`, shouldCreateUser: false },
     })
     // Same message whether or not the address is the owner's, so it reveals nothing.
     setState(error && error.status !== 400 && error.status !== 422 ? 'error' : 'sent')
