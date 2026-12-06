@@ -1,8 +1,9 @@
-/* Tokens: 02-foundations.md §10. Do not add colours. */
+/* Tokens: 02-foundations.md §10. Do not add colours.
+   Glass alphas raised to near-opaque (.90/.85/.92) at Kim's request, 2026-12-06. */
 :root {
   --bg:#0A0A0B; --bg-raised:#101012; --tile-placeholder:#1C1C1F;
   --text:#E6E6EA; --text-2:#B4B4BA; --text-3:#9696A0; --text-4:#7E7E88; --on-light:#0A0A0C;
-  --glass:rgba(12,12,14,.60); --glass-lite:rgba(12,12,14,.55); --glass-modal:rgba(22,22,24,.72);
+  --glass:rgba(12,12,14,.90); --glass-lite:rgba(12,12,14,.85); --glass-modal:rgba(22,22,24,.92);
   --fill-1:rgba(230,230,234,.06); --fill-2:rgba(230,230,234,.08); --fill-3:rgba(230,230,234,.10);
   --fill-4:rgba(230,230,234,.12); --fill-5:rgba(230,230,234,.16);
   --stroke-btn:rgba(230,230,234,.22); --focus-ring-search:rgba(230,230,234,.35);
