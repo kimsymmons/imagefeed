@@ -1,0 +1,26 @@
+.tile {
+  position: relative; display: block; width: 100%; padding: 0; border: 0;
+  border-radius: var(--r-tile); overflow: hidden; background: var(--tile-placeholder);
+}
+.tile:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+.media { position: absolute; inset: 0; transition: scale 450ms var(--ease-default-spatial, ease-out); }
+.media img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 200ms var(--effects); }
+.media img.loaded { opacity: 1; }
+.scrim {
+  position: absolute; inset: 0; background: var(--hover-scrim);
+  display: flex; align-items: flex-end; padding: 12px;
+  opacity: 0; transition: opacity 160ms var(--effects);
+}
+.tag {
+  height: 36px; padding: 0 14px; border-radius: var(--r-full);
+  background: var(--glass-lite); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  color: var(--text); display: inline-flex; align-items: center; white-space: nowrap;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  :root:not([data-settling]) .tile:hover .media { scale: 1.03; }
+  :root:not([data-settling]) .tile:hover .scrim { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile:hover .media { scale: 1; }
+}
