@@ -18,6 +18,16 @@ export const spring = {
   slowEffects: m3(1, 800),
 } as const
 
+/**
+ * Standard scheme spatial springs (damping 0.9), for the image expand and return.
+ * Kim, 2026-12-06: the Expressive bounce on the image was too much.
+ */
+export const calm = {
+  fastSpatial: m3(0.9, 1400),
+  defaultSpatial: m3(0.9, 700),
+  slowSpatial: m3(0.9, 300),
+} as const
+
 /** Fade for effects. Fixed durations come from the catalogue in 03 §4. */
 export const fade = (ms: number, delayMs = 0) => ({
   duration: ms / 1000,

@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { animate, motion } from 'motion/react'
 import { api, type ImageDetail, type ImageSummary } from '@/lib/api'
-import { fade, prefersReducedMotion, spring, withDelay } from '@/lib/motion'
+import { calm, fade, prefersReducedMotion, spring, withDelay } from '@/lib/motion'
 import { Masonry } from './Masonry'
 import { Icon } from './Icon'
 import styles from './Detail.module.css'
@@ -13,6 +13,36 @@ export type DetailTarget = { item: ImageSummary; from: DOMRect | null }
 function imageWidth(item: ImageSummary, vh: number) {
   const r = item.width && item.height ? item.width / item.height : 1
   return Math.max(120, Math.min(440, (vh - 172) * r))
+}
+
+type Box = { left: number; top: number; width: number; height: number }
+
+/**
+ * Moves a copy of the image from one box to another by animating its real size,
+ * not a scale, so it never stretches. The copy crops like the tile does.
+ */
+function fly(src: string, from: Box, to: Box, radius: [number, number], transition: object) {
+  const ghost = document.createElement('div')
+  ghost.setAttribute('aria-hidden', 'true')
+  Object.assign(ghost.style, {
+    position: 'fixed', zIndex: '12', overflow: 'hidden', pointerEvents: 'none',
+    background: 'var(--tile-placeholder)', left: '0', top: '0',
+  })
+  const img = document.createElement('img')
+  img.src = src
+  Object.assign(img.style, { width: '100%', height: '100%', objectFit: 'cover', display: 'block' })
+  ghost.appendChild(img)
+  document.body.appendChild(ghost)
+  const a = animate(
+    ghost,
+    {
+      x: [from.left, to.left], y: [from.top, to.top],
+      width: [from.width, to.width], height: [from.height, to.height],
+      borderRadius: [radius[0], radius[1]],
+    },
+    transition,
+  )
+  return { done: a.finished.then(() => ghost.remove()), stop: () => (a.stop(), ghost.remove()) }
 }
 
 export function Detail({
@@ -62,7 +92,7 @@ export function Detail({
     return () => ac.abort()
   }, [item])
 
-  // Shared-element transition: FLIP from the tile box to the final box (03 §4).
+  // Shared-element transition: the image grows from its tile to its place (03 §4).
   useLayoutEffect(() => {
     layer.current?.scrollTo({ top: 0 })
     const el = frame.current
@@ -71,15 +101,13 @@ export function Detail({
       animate(el, { opacity: [0, 1] }, fade(200))
       return
     }
-    const to = el.getBoundingClientRect()
-    const sx = from.width / to.width
-    const sy = from.height / to.height
-    const a = animate(
-      el,
-      { x: [from.left - to.left, 0], y: [from.top - to.top, 0], scaleX: [sx, 1], scaleY: [sy, 1] },
-      spring.slowSpatial,
-    )
-    return () => a.stop()
+    el.style.visibility = 'hidden'
+    const f = fly(item.thumb_url, from, el.getBoundingClientRect(), [4, 6], calm.slowSpatial)
+    f.done.then(() => (el.style.visibility = ''))
+    return () => {
+      f.stop()
+      el.style.visibility = ''
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id])
 
@@ -105,12 +133,8 @@ export function Detail({
     }
     if (el && box && visible && !reduced) {
       const now = el.getBoundingClientRect()
-      el.style.transformOrigin = '0 0'
-      animate(
-        el,
-        { x: box.left - now.left, y: box.top - now.top, scaleX: box.width / now.width, scaleY: box.height / now.height },
-        spring.fastSpatial,
-      ).then(finish)
+      el.style.visibility = 'hidden'
+      fly(item.thumb_url, now, box, [6, 4], calm.defaultSpatial).done.then(finish)
     } else if (el) {
       animate(el, { opacity: 0 }, quick).then(finish)
     } else finish()
@@ -187,8 +211,8 @@ export function Detail({
           animate={{ y: 0, opacity: closing ? 0 : 1 }}
           transition={enter(0.2, spring.slowSpatial, 300)}
         >
-          {related && related.length > 0 && (
-            <Masonry items={related} onOpen={onOpenRelated} label="Related images" />
+          {(related === null || related.length > 0) && (
+            <Masonry items={related ?? []} onOpen={onOpenRelated} label="Related images" skeleton={related === null ? 2 : 0} />
           )}
           {related && related.length === 0 && <p className={styles.none}>No other images share these tags.</p>}
         </motion.section>

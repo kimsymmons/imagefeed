@@ -13,6 +13,9 @@ export function columnCount(width: number) {
   return Math.max(1, Math.min(MAX_COLS, Math.floor((width + GUTTER) / (COL_MIN + GUTTER))))
 }
 
+// Typical shapes in the library: phone, tablet, desktop, photo.
+const SKELETON_RATIOS = ['9 / 19.5', '4 / 3', '3 / 4', '16 / 10', '1 / 1', '2 / 3']
+
 const ratio = (i: ImageSummary) => (i.width && i.height ? i.height / i.width : 1)
 
 /** Newest first, each into the currently shortest column (by summed aspect ratios). */
@@ -34,12 +37,15 @@ export function Masonry({
   onStale,
   hiddenId,
   label,
+  skeleton = 0,
 }: {
   items: ImageSummary[]
   onOpen: (item: ImageSummary, el: HTMLElement) => void
   onStale?: (item: ImageSummary) => void
   hiddenId?: string | null
   label: string
+  /** Placeholder tiles to show at the foot of each column while a page loads. */
+  skeleton?: number
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [n, setN] = useState(0)
@@ -61,6 +67,14 @@ export function Masonry({
         <div key={c} className={styles.col}>
           {col.map((it) => (
             <Tile key={it.id} item={it} onOpen={onOpen} onStale={onStale} hidden={it.id === hiddenId} />
+          ))}
+          {Array.from({ length: skeleton }, (_, k) => (
+            <div
+              key={`s${k}`}
+              className={styles.skeleton}
+              aria-hidden="true"
+              style={{ aspectRatio: SKELETON_RATIOS[(c * 3 + k) % SKELETON_RATIOS.length] }}
+            />
           ))}
         </div>
       ))}

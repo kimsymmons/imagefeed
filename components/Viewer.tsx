@@ -28,6 +28,7 @@ export function Viewer() {
   const [done, setDone] = useState(false)
   const [error, setError] = useState(false)
   const loading = useRef(false)
+  const [busy, setBusy] = useState(true)
   const itemsRef = useRef(items)
   itemsRef.current = items
   const sentinel = useRef<HTMLDivElement>(null)
@@ -46,6 +47,7 @@ export function Viewer() {
   const loadMore = useCallback(async () => {
     if (loading.current || done) return
     loading.current = true
+    setBusy(true)
     setError(false)
     try {
       const page = await api.listImages({ cursor, limit: PAGE })
@@ -60,6 +62,7 @@ export function Viewer() {
       setError(true)
     } finally {
       loading.current = false
+      setBusy(false)
     }
   }, [cursor, done])
 
@@ -185,8 +188,15 @@ export function Viewer() {
       <div className={styles.shell} inert={detail && !closing ? true : undefined} aria-hidden={detail && !closing ? true : undefined}>
         <Rail onFeed={goFeed} feedActive={false} />
         <main className={styles.main} data-feed>
-          {items.length > 0 && (
-            <Masonry items={items} onOpen={(it, el) => open(it, el)} onStale={onStale} hiddenId={detail?.item.id} label="Images" />
+          {(items.length > 0 || (busy && !error)) && (
+            <Masonry
+              items={items}
+              onOpen={(it, el) => open(it, el)}
+              onStale={onStale}
+              hiddenId={detail?.item.id}
+              label="Images"
+              skeleton={busy && !error ? (items.length ? 1 : 3) : 0}
+            />
           )}
           {done && items.length === 0 && <p className={styles.note}>No images yet.</p>}
           {error && (
