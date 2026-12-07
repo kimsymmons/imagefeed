@@ -1,0 +1,52 @@
+/* Tag cloud view. Tokens from 02-foundations.md; no new colours. */
+.stage {
+  position: fixed; inset: 0 0 0 var(--rail); overflow: hidden;
+  touch-action: none; cursor: grab; user-select: none;
+}
+.stage:active { cursor: grabbing; }
+.note { color: var(--text-3); text-align: center; padding: 96px 0; }
+.retry { border: 0; background: transparent; color: var(--text); padding: 4px; text-decoration: underline; text-underline-offset: 4px; }
+
+.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.links { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+.links line {
+  stroke: var(--text); stroke-linecap: round;
+  transition: stroke-opacity 200ms var(--effects);
+}
+
+.node { position: absolute; width: 0; height: 0; transition: opacity 200ms var(--effects); }
+
+/* The ring turns; each image turns back the same amount, so it stays upright. */
+.ring { position: absolute; left: 0; top: 0; width: 0; height: 0; animation: orbit var(--dur) linear infinite var(--dir); }
+.thumb {
+  position: absolute; width: 64px; height: 64px; padding: 0; border: 0;
+  border-radius: 8px; overflow: hidden; background: var(--tile-placeholder);
+  /* A hairline of ground between overlapping images, and a soft shadow on the one beneath. */
+  box-shadow: 0 0 0 1.5px var(--bg), 0 6px 16px var(--hover-scrim);
+  animation: orbit var(--dur) linear infinite var(--counter);
+  transition: scale 360ms var(--ease-fast-spatial, ease-out);
+}
+.thumb img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.thumb:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; z-index: 50 !important; }
+@media (hover: hover) {
+  .thumb:hover { scale: 1.15; z-index: 50 !important; }
+}
+
+/* Pause the ring under the pointer, so an image can be caught, and while an image is open. */
+.node:hover .ring, .node:hover .thumb,
+.node:focus-within .ring, .node:focus-within .thumb,
+.paused .ring, .paused .thumb { animation-play-state: paused; }
+
+.label {
+  position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); z-index: 1;
+  height: 36px; padding: 0 16px; border-radius: var(--r-full);
+  display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
+  color: var(--text); pointer-events: none;
+}
+.count { color: var(--text-4); }
+
+@keyframes orbit { to { rotate: 360deg; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ring, .thumb { animation: none; }
+}
