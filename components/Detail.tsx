@@ -51,8 +51,11 @@ export function Detail({
   onBack,
   onOpenRelated,
   onClosed,
+  returnScope = '[data-feed]',
 }: {
   target: DetailTarget
+  /** Where the image flies back to on close: the feed, or the tag cloud. */
+  returnScope?: string
   closing: boolean
   onBack: () => void
   onOpenRelated: (item: ImageSummary, el: HTMLElement) => void
@@ -131,7 +134,9 @@ export function Detail({
     root.dataset.settling = ''
     const unsettle = () => delete root.dataset.settling
     window.addEventListener('pointermove', unsettle, { once: true })
-    const tile = document.querySelector<HTMLElement>(`[data-feed] [data-image-id="${CSS.escape(item.id)}"]`)
+    // The tag cloud may show an image on several rings: prefer the one that was clicked.
+    const sel = `${returnScope} [data-image-id="${CSS.escape(item.id)}"]`
+    const tile = document.querySelector<HTMLElement>(`${sel}[data-origin]`) ?? document.querySelector<HTMLElement>(sel)
     const box = tile?.getBoundingClientRect()
     const visible = box && box.bottom > 0 && box.top < window.innerHeight
     let done = false
