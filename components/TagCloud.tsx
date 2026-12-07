@@ -282,8 +282,9 @@ function Stage({
                 <path
                   key={`${e.a}:${e.b}`}
                   d={arc(cloud.nodes[e.a], cloud.nodes[e.b])}
-                  strokeWidth={1 + 7 * t}
-                  strokeOpacity={hot === null ? 0.14 + 0.4 * t : on ? 0.35 + 0.5 * t : 0.04}
+                  // Quiet by default (Kim, 2026-12-07): hairline to 2.5 px.
+                  strokeWidth={0.75 + 1.75 * t}
+                  strokeOpacity={hot === null ? 0.08 + 0.22 * t : on ? 0.25 + 0.35 * t : 0.03}
                 />
               )
             })}
@@ -293,9 +294,7 @@ function Stage({
               key={n.tag}
               role="listitem"
               className={styles.node}
-              style={{ left: n.x, top: n.y, opacity: linked && !linked.has(i) ? 0.3 : 1 }}
-              onPointerEnter={() => setHot(i)}
-              onPointerLeave={() => setHot((h) => (h === i ? null : h))}
+              style={{ left: n.x, top: n.y, opacity: linked && !linked.has(i) ? 0.25 : 1 }}
             >
               <Ring
                 items={n.items}
@@ -307,7 +306,12 @@ function Stage({
                 onStale={onStale}
                 label={n.tag}
               />
-              <span className={`${styles.label} glass`}>
+              {/* Hovering the name, not the images, dims the unrelated tags. */}
+              <span
+                className={`${styles.label} glass`}
+                onPointerEnter={() => setHot(i)}
+                onPointerLeave={() => setHot((h) => (h === i ? null : h))}
+              >
                 {n.tag}
               </span>
             </div>

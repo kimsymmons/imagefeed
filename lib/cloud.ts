@@ -4,7 +4,7 @@ import type { ImageSummary } from './api'
 
 export const THUMB = 40 // square thumbnail, px
 const STEP = 27 // distance between neighbours on a ring: about THUMB × 0.68, so each overlaps the next by a third
-const RING_MIN = 40
+const RING_MIN = 56 // keeps even a one-image ring clear of its name
 const MAX_TAGS = 24
 export const RING_MAX = 32 // the ring grows with its images up to this many (Kim, 2026-12-07)
 
@@ -58,7 +58,7 @@ export function buildCloud(images: ImageSummary[]): Cloud {
   const edges = all.filter((e) => keep.has(e))
   const ws = edges.map((e) => e.w)
   const cloud = { nodes, edges, maxW: Math.max(1, ...ws), minW: Math.min(...ws, 1) }
-  spiral(nodes, all)
+  spiral(nodes, all, edges)
   return cloud
 }
 
@@ -67,11 +67,14 @@ const GAP = 72 // clear space between neighbouring tags, px
 
 /**
  * Golden-angle spiral (Vogel's sunflower): slot s sits at angle s × 137.5°, as close to the
- * centre as it can without touching a tag already placed. The best-linked tag takes the
- * centre; each next slot goes to the tag most strongly linked to the tags already near it,
- * so related tags settle side by side while the whole keeps the spiral's even spread.
+ * centre as it can without touching a tag already placed.
+ *
+ * Which tag takes which slot is chosen in two steps. First a greedy pass: the best-linked tag
+ * takes the centre, and each next slot goes to the tag most linked to the tags already near it.
+ * Then the order is improved by swapping pairs of tags, keeping any swap that leaves fewer
+ * links crossing (Kim, 2026-12-07: fewest overlapping lines), then shorter links.
  */
-function spiral(nodes: CloudNode[], pairs: CloudEdge[]) {
+function spiral(nodes: CloudNode[], pairs: CloudEdge[], shown: CloudEdge[]) {
   const n = nodes.length
   if (!n) return
   const w = Array.from({ length: n }, () => new Float64Array(n))
@@ -80,43 +83,106 @@ function spiral(nodes: CloudNode[], pairs: CloudEdge[]) {
   const meanReach = nodes.reduce((a, x) => a + x.reach, 0) / n
   const c = meanReach + GAP / 2 // spiral scale: one tag's footprint per √slot
 
-  const placed: number[] = []
+  // Positions for a given order: order[s] is the tag in slot s.
+  const place = (order: number[]) => {
+    const xs = new Float64Array(n)
+    const ys = new Float64Array(n)
+    for (let s = 0; s < n; s++) {
+      const node = nodes[order[s]]
+      const ux = Math.cos(s * GOLDEN)
+      const uy = Math.sin(s * GOLDEN)
+      let r = c * Math.sqrt(s)
+      for (let tries = 0; tries < 400; tries++) {
+        let clear = true
+        for (let t = 0; t < s; t++) {
+          const j = order[t]
+          if (Math.hypot(xs[j] - ux * r, ys[j] - uy * r) < nodes[j].reach + node.reach + GAP) {
+            clear = false
+            break
+          }
+        }
+        if (clear) break
+        r += 8
+      }
+      xs[order[s]] = ux * r
+      ys[order[s]] = uy * r
+    }
+    return { xs, ys }
+  }
+
+  // Score: crossings of the links that are drawn first, then their weighted length.
+  const score = ({ xs, ys }: { xs: Float64Array; ys: Float64Array }) => {
+    let crossings = 0
+    for (let i = 0; i < shown.length; i++)
+      for (let j = i + 1; j < shown.length; j++) {
+        const e = shown[i]
+        const f = shown[j]
+        if (e.a === f.a || e.a === f.b || e.b === f.a || e.b === f.b) continue
+        if (cross(xs[e.a], ys[e.a], xs[e.b], ys[e.b], xs[f.a], ys[f.a], xs[f.b], ys[f.b])) crossings++
+      }
+    let length = 0
+    for (const e of shown) length += e.w * Math.hypot(xs[e.a] - xs[e.b], ys[e.a] - ys[e.b])
+    return crossings * 1e6 + length
+  }
+
+  // Greedy starting order.
+  const order: number[] = []
   const free = new Set(nodes.map((_, i) => i))
+  const start = place(nodes.map((_, i) => i)) // only used for rough distances below
   for (let s = 0; s < n; s++) {
-    const angle = s * GOLDEN
-    const ux = Math.cos(angle)
-    const uy = Math.sin(angle)
-    const guessR = c * Math.sqrt(s)
-    // Choose the tag: strongest links to placed tags, nearer ones counting for more.
+    const gx = Math.cos(s * GOLDEN) * c * Math.sqrt(s)
+    const gy = Math.sin(s * GOLDEN) * c * Math.sqrt(s)
     let best = -1
     let bestScore = -1
     for (const i of free) {
-      let score = 0
-      if (!placed.length) score = total(i)
-      else
-        for (const j of placed) {
-          const d = Math.hypot(nodes[j].x - ux * guessR, nodes[j].y - uy * guessR)
-          score += w[i][j] / (1 + d / c)
-        }
-      if (score > bestScore || (score === bestScore && nodes[i].count > nodes[best].count)) {
+      let sc = 0
+      if (!order.length) sc = total(i)
+      else for (const j of order) sc += w[i][j] / (1 + Math.hypot(start.xs[j] - gx, start.ys[j] - gy) / c)
+      if (sc > bestScore || (sc === bestScore && best >= 0 && nodes[i].count > nodes[best].count)) {
         best = i
-        bestScore = score
+        bestScore = sc
       }
     }
-    // Place it: start on the spiral, step outward along the ray until clear of every placed tag.
-    const node = nodes[best]
-    let r = guessR
-    for (let tries = 0; tries < 400; tries++) {
-      const x = ux * r
-      const y = uy * r
-      if (placed.every((j) => Math.hypot(nodes[j].x - x, nodes[j].y - y) >= nodes[j].reach + node.reach + GAP)) break
-      r += 8
-    }
-    node.x = ux * r
-    node.y = uy * r
-    placed.push(best)
+    order.push(best)
     free.delete(best)
+    // Keep rough positions current for the next slot's distances.
+    const p = place([...order, ...free])
+    start.xs.set(p.xs)
+    start.ys.set(p.ys)
   }
+
+  // Improve by pair swaps until no swap helps (bounded).
+  let pos = place(order)
+  let current = score(pos)
+  for (let pass = 0; pass < 8; pass++) {
+    let improved = false
+    for (let a = 0; a < n; a++)
+      for (let b = a + 1; b < n; b++) {
+        ;[order[a], order[b]] = [order[b], order[a]]
+        const p = place(order)
+        const sc = score(p)
+        if (sc < current - 1e-6) {
+          current = sc
+          pos = p
+          improved = true
+        } else [order[a], order[b]] = [order[b], order[a]]
+      }
+    if (!improved) break
+  }
+  nodes.forEach((node, i) => {
+    node.x = pos.xs[i]
+    node.y = pos.ys[i]
+  })
+}
+
+/** Do segments p1–p2 and p3–p4 cross (proper intersection)? */
+function cross(x1: number, y1: number, x2: number, y2: number, x3: number, y3: number, x4: number, y4: number) {
+  const d = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+  const d1 = d(x3, y3, x4, y4, x1, y1)
+  const d2 = d(x3, y3, x4, y4, x2, y2)
+  const d3 = d(x1, y1, x2, y2, x3, y3)
+  const d4 = d(x1, y1, x2, y2, x4, y4)
+  return d1 * d2 < 0 && d3 * d4 < 0
 }
 
 /**

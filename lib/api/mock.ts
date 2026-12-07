@@ -1,100 +1,106 @@
-// Mock adapter: deterministic fake library for development and demos.
-// Images are generated SVGs, so the mock needs no network and touches no real data.
+// Mock adapter: a fake library for development and demos.
+// Images are Kim's own work from kimsymmons.garden, cropped square and shrunk to 96 px
+// (public/mock/kim). Tags are spread so the newest 360 images give tag counts from 1 to 32
+// and beyond, so the tag cloud shows rings of every size (Kim, 2026-12-07).
 import { rankRelated, type ImageApi, type ImageDetail, type ImageSummary, type Page } from './types'
 
-const TAGS = [
-  'checkout', 'onboarding', 'navigation', 'empty state', 'typography', 'dashboard', 'form',
-  'modal', 'card', 'settings', 'search', 'pricing', 'illustration', 'dark mode', 'map',
-  'chart', 'login', 'profile', 'list', 'toast', 'architecture', 'interior', 'plant', 'street',
+const PICTURES = ['avatars', 'award-badges-2025-2026', 'bottom-buttons', 'buttons', 'calendar', 'card-orb', 'card-phone-on-sofa-wide', 'ceo-portrait', 'chat-row-1', 'chat-row-2', 'chat-row-3', 'chat-row-4', 'chat-row-5', 'chat-row-6', 'chat-row-7', 'chat-row-8', 'chat-row-9', 'design-system-sheet', 'gold-clock-big', 'gold-clock-on-wall-shelf', 'hero-film-frame-crowd-running', 'hero-phone-mockup-on-desk', 'hero-phone-on-leather-sofa', 'journeys-accounting-and-tax-sheet', 'log-home', 'member-ask-interaction-mode-diagram', 'mockup-band-wallpaper-phone', 'moebius', 'moebius-taking-flight', 'moebius-the-finishing-touch', 'order-tracking', 'osc-pattern-diagram', 'osc-strip-1-question-screen-types', 'osc-strip-2-question-screen-states', 'osc-strip-3-checkpoint-information-success-screens', 'osc-strip-4-home-motion-and-nudge-screens', 'osc-strip-5-motion-entry-points-and-bottom-sheets', 'phone-01-gauge', 'phone-03-home-setup-progress-bar', 'phone-03-servos-stats-network', 'phone-04-diagnostics', 'phone-04-home-get-setup-pill', 'phone-05-home-progress-card-on-top', 'phone-07-home-progress-pinned-above-nav', 'phone-10-home-business-setup-tabs', 'phone-11-home-business-setup-card', 'phone-12-home-journey-question', 'phone-13-home-setup-gauge', 'phone-account', 'phone-balance', 'phone-graceful-fallback', 'phone-home', 'phone-tax-pot', 'phone-your-routines', 'planets', 'product-collage', 'quote-face-chef', 'quote-face-startup', 'quote-face-suit', 'research-function-diagram', 'team-organisation-chart', 'teams-phone-angled-on-blue', 'three-phones-lock-screen-chat-invoice', 'two-phones-account-details-and-home', 'weather-today', 'web-app-screenshot']
+
+/** Tag, how many of the newest 360 images carry it, and which pictures it suits. */
+const TAG_PLAN: [string, number, RegExp][] = [
+  ['interface', 32, /phone|screen|app|chat|osc|web/],
+  ['phone', 27, /phone/],
+  ['banking', 23, /balance|account|tax|pot|invoice|business/],
+  ['onboarding', 19, /setup|journey|osc|question/],
+  ['chat', 16, /chat|ask|assist|routines/],
+  ['illustration', 14, /moebius|quote|ceo|planets|avatars/],
+  ['motion', 12, /motion|nudge|bottom|buttons|gauge/],
+  ['diagram', 10, /diagram|chart|organisation|research|pattern/],
+  ['portrait', 8, /quote-face|ceo|avatars/],
+  ['hardware', 7, /gold-clock|servos|diagnostics|gauge/],
+  ['product shot', 6, /hero|sofa|desk|teams|three|two/],
+  ['design system', 5, /design-system|sheet|buttons/],
+  ['dark mode', 5, /web-app|log|film/],
+  ['progress', 4, /progress|gauge/],
+  ['calendar', 3, /calendar|order/],
+  ['weather', 3, /weather/],
+  ['typography', 2, /award|sheet/],
+  ['clock', 2, /clock/],
+  ['dashboard', 2, /web-app|collage/],
+  ['empty state', 1, /fallback/],
+  ['navigation', 1, /nav|tabs/],
+  ['inbox', 1, /orb|card/],
+  ['photo', 1, /film|sofa/],
+  ['pattern', 1, /pattern|wallpaper/],
 ]
+const TAGS = TAG_PLAN.map(([t]) => t)
 const DEVICES = ['iphone', 'ipad', 'mac']
-const RATIOS: [number, number][] = [
-  [1179, 2556], [1290, 2796], [2048, 2732], [2732, 2048], [2880, 1800], [1440, 900],
-  [3000, 2000], [2000, 3000], [3000, 3000], [2400, 1600],
-]
 const TOTAL = 520
+const SAMPLE = 360
 
 function rng(seed: number) {
   let s = seed >>> 0
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32)
 }
 
-/** A fake screenshot or photo as an SVG data URL. */
-function art(i: number, w: number, h: number, kind: string): string {
-  const r = rng(i * 97 + 13)
-  const hue = Math.floor(r() * 360)
-  const hue2 = (hue + 40 + Math.floor(r() * 80)) % 360
-  const W = 480
-  const H = Math.round((W * h) / w)
-  let body = ''
-  if (kind === 'screenshot') {
-    const light = r() < 0.5
-    const bg = light ? `hsl(${hue} 20% 95%)` : `hsl(${hue} 15% 12%)`
-    const ink = light ? `hsl(${hue} 15% 20%)` : `hsl(${hue} 10% 85%)`
-    body = `<rect width="${W}" height="${H}" fill="${bg}"/>`
-    body += `<rect x="24" y="28" width="${W * 0.45}" height="14" rx="7" fill="${ink}" opacity=".85"/>`
-    let y = 64
-    while (y < H - 40) {
-      const t = r()
-      if (t < 0.3) {
-        const ch = 60 + r() * 140
-        body += `<rect x="24" y="${y}" width="${W - 48}" height="${ch}" rx="14" fill="hsl(${hue2} 60% ${light ? 75 : 35}%)"/>`
-        y += ch + 16
-      } else if (t < 0.5) {
-        body += `<rect x="24" y="${y}" width="${120 + r() * 120}" height="40" rx="20" fill="hsl(${hue} 70% 50%)"/>`
-        y += 56
-      } else {
-        for (let k = 0; k < 3; k++) body += `<rect x="24" y="${y + k * 18}" width="${(W - 48) * (0.5 + r() * 0.5)}" height="8" rx="4" fill="${ink}" opacity=".35"/>`
-        y += 64
-      }
-    }
-  } else {
-    body = `<defs><linearGradient id="g" x1="0" y1="0" x2="${r()}" y2="1"><stop offset="0" stop-color="hsl(${hue} 45% 60%)"/><stop offset="1" stop-color="hsl(${hue2} 35% 22%)"/></linearGradient></defs>`
-    body += `<rect width="${W}" height="${H}" fill="url(#g)"/>`
-    for (let k = 0; k < 4; k++) body += `<circle cx="${r() * W}" cy="${r() * H}" r="${30 + r() * 120}" fill="hsl(${hue2} 40% ${20 + r() * 50}%)" opacity=".5"/>`
-  }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${body}</svg>`
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
-}
+const pictureUrl = (name: string) => `/mock/kim/${name}.jpg`
+const titleOf = (name: string) => name.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase())
 
 function build(): ImageDetail[] {
   const r = rng(7)
   const now = Date.parse('2026-12-06T20:00:00Z')
-  const out: ImageDetail[] = []
+  const pics = Array.from({ length: TOTAL }, (_, i) => PICTURES[(i * 7) % PICTURES.length])
+  const tags: string[][] = pics.map(() => [])
+
+  // Give each tag exactly its planned count among the newest SAMPLE images,
+  // preferring pictures it suits, then any others.
+  for (const [tag, count, suits] of TAG_PLAN) {
+    const fit = [] as number[]
+    const rest = [] as number[]
+    for (let i = 0; i < SAMPLE; i++) (suits.test(pics[i]) ? fit : rest).push(i)
+    const shuffle = (xs: number[]) => xs.map((x) => [r(), x] as const).sort((a, b) => a[0] - b[0]).map((x) => x[1])
+    for (const i of [...shuffle(fit), ...shuffle(rest)].slice(0, count)) tags[i].push(tag)
+  }
+  // Older images, and any left bare, take the tags they suit most, up to two.
   for (let i = 0; i < TOTAL; i++) {
-    const [w, h] = RATIOS[Math.floor(r() * RATIOS.length)]
-    const device = w > h && w >= 2400 ? 'mac' : DEVICES[Math.floor(r() * DEVICES.length)]
-    const kind = r() < 0.75 ? 'screenshot' : 'photo'
-    const n = 1 + Math.floor(r() * 4)
-    const tags = Array.from(new Set(Array.from({ length: n }, () => TAGS[Math.floor(r() * TAGS.length)])))
-    const id = `mock-${String(i).padStart(4, '0')}`
+    if (tags[i].length && i < SAMPLE) continue
+    if (i < SAMPLE) {
+      tags[i].push('interface')
+      continue
+    }
+    tags[i] = TAG_PLAN.filter(([, , suits]) => suits.test(pics[i])).slice(0, 2).map(([t]) => t)
+    if (!tags[i].length) tags[i] = ['interface']
+  }
+
+  return pics.map((name, i) => {
+    const photo = /hero|sofa|desk|film|wallpaper|teams|ceo|shelf/.test(name)
     const captured = new Date(now - i * 3_600_000 * (1 + r() * 6)).toISOString()
-    out.push({
-      id,
-      title: `${tags[0][0].toUpperCase()}${tags[0].slice(1)} ${kind} ${i + 1}`,
-      thumb_url: art(i, w, h, kind),
+    const url = pictureUrl(name)
+    return {
+      id: `mock-${String(i).padStart(4, '0')}`,
+      title: titleOf(name),
+      thumb_url: url,
       url_expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-      width: w,
-      height: h,
-      kind,
-      device,
+      width: 96,
+      height: 96,
+      kind: photo ? 'photo' : 'screenshot',
+      device: DEVICES[Math.floor(r() * DEVICES.length)],
       captured_at: captured,
       captured_tz: 'Europe/London',
-      content_type: kind === 'screenshot' ? 'ui' : 'photo',
-      tags,
+      content_type: photo ? 'photo' : 'ui',
+      tags: tags[i],
       free_tags: [],
       colours: [],
       description: null,
       ocr_text: null,
       source_app: null,
-      original_url: art(i, w, h, kind),
+      original_url: url,
       status: 'kept',
       prompt_version: 1,
       classification: null,
       created_at: captured,
-    })
-  }
-  return out
+    } satisfies ImageDetail
+  })
 }
 
 let DB: ImageDetail[] | null = null

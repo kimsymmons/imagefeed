@@ -11,10 +11,10 @@
 .links { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
 .links path {
   fill: none; stroke: var(--text); stroke-linecap: round;
-  transition: stroke-opacity 200ms var(--effects);
+  transition: stroke-opacity 450ms var(--effects);
 }
 
-.node { position: absolute; width: 0; height: 0; transition: opacity 200ms var(--effects); }
+.node { position: absolute; width: 0; height: 0; transition: opacity 450ms var(--effects); }
 .ring { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 
 /* Still until the pointer passes; then drawn gently towards it and eased back (translate set in script). */
@@ -28,16 +28,20 @@
 .thumb img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .thumb:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; z-index: 50 !important; }
 @media (hover: hover) {
-  .thumb:hover { scale: 1.12; z-index: 50 !important; }
+  /* The image under the pointer grows to three times its size, above everything. */
+  .thumb:hover { scale: 3; z-index: 100 !important; box-shadow: 0 0 0 0.5px var(--bg), 0 6px 18px var(--scrim); }
 }
 
 .label {
-  position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) scale(var(--label-scale, 1)); z-index: 1;
+  position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) scale(var(--label-scale, 1)); z-index: 60;
   height: 36px; padding: 0 16px; border-radius: var(--r-full);
   display: inline-flex; align-items: center; white-space: nowrap;
-  color: var(--text); pointer-events: none;
+  color: var(--text); cursor: default;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .thumb { transition: none; }
 }
+
+/* Lift the whole tag above its neighbours while one of its images is enlarged. */
+.node:has(.thumb:hover) { z-index: 10; }
