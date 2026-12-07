@@ -1,13 +1,17 @@
 'use client'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, type ImageSummary } from '@/lib/api'
-import { bounds, buildCloud, THUMB, type Cloud } from '@/lib/cloud'
+import { arc, bounds, buildCloud, THUMB, type Cloud } from '@/lib/cloud'
+import { prefersReducedMotion } from '@/lib/motion'
 import styles from './TagCloud.module.css'
 
 // The cloud reads a sample of the library, not all of it: each page is one n8n execution.
 const PAGE = 60
 const MAX_IMAGES = 360
 const FRESH_FOR = 50 * 60_000 // signed URLs last an hour; reload before they lapse
+
+const PULL_REACH = 72 // screen px around the pointer within which images are drawn in
+const PULL_MAX = 10 // the furthest an image moves, screen px
 
 let cache: { at: number; images: ImageSummary[] } | null = null
 
@@ -120,8 +124,9 @@ function Stage({
     const el = stage.current
     if (!el) return
     const { width, height } = el.getBoundingClientRect()
-    const pad = 48
-    const k = Math.min(1.1, (width - pad * 2) / box.w, (height - pad * 2) / box.h)
+    // Open zoomed out, with room around the cloud (Kim, 2026-12-07).
+    const pad = 96
+    const k = Math.min(0.8, (width - pad * 2) / box.w, (height - pad * 2) / box.h)
     setView({ k, x: width / 2 - (box.x + box.w / 2) * k, y: height / 2 - (box.y + box.h / 2) * k })
   }, [box])
   useLayoutEffect(() => {
@@ -150,6 +155,53 @@ function Stage({
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
+  // Images stay still until the pointer passes near; then each is drawn gently towards it.
+  // Written straight to the elements, so moving the pointer never re-renders the cloud.
+  const pulled = useRef(new Set<HTMLElement>())
+  const frameId = useRef(0)
+  const viewRef = useRef(view)
+  viewRef.current = view
+  const release = useCallback(() => {
+    pulled.current.forEach((el) => (el.style.translate = ''))
+    pulled.current.clear()
+  }, [])
+  const pull = useCallback(
+    (clientX: number, clientY: number) => {
+      cancelAnimationFrame(frameId.current)
+      frameId.current = requestAnimationFrame(() => {
+        const el = stage.current
+        const v = viewRef.current
+        if (!el || !v) return
+        const r = el.getBoundingClientRect()
+        const wx = (clientX - r.left - v.x) / v.k
+        const wy = (clientY - r.top - v.y) / v.k
+        const reach = PULL_REACH / v.k
+        const next = new Set<HTMLElement>()
+        el.querySelectorAll<HTMLElement>('[data-wx]').forEach((t) => {
+          const dx = wx - Number(t.dataset.wx)
+          const dy = wy - Number(t.dataset.wy)
+          const d = Math.hypot(dx, dy)
+          if (d >= reach) return
+          // Strongest close in, fading to nothing at the edge; never more than PULL_MAX on screen.
+          const f = (1 - d / reach) ** 2
+          const m = Math.min(d, PULL_MAX / v.k) * f
+          const ux = d ? dx / d : 0
+          const uy = d ? dy / d : 0
+          t.style.translate = `${(ux * m).toFixed(1)}px ${(uy * m).toFixed(1)}px`
+          next.add(t)
+        })
+        pulled.current.forEach((t) => !next.has(t) && (t.style.translate = ''))
+        pulled.current = next
+      })
+    },
+    [],
+  )
+  useEffect(() => () => cancelAnimationFrame(frameId.current), [])
+  useEffect(() => {
+    if (paused) release()
+  }, [paused, release])
+  const reduced = useMemo(() => prefersReducedMotion(), [])
+
   // Drag the ground to pan. Drags that start on an image still pan once they move.
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const onPointerDown = (e: React.PointerEvent) => {
@@ -158,7 +210,11 @@ function Stage({
   }
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current
-    if (!d) return
+    if (!d) {
+      if (!paused && !reduced && e.pointerType === 'mouse') pull(e.clientX, e.clientY)
+      return
+    }
+    release()
     const dx = e.clientX - d.x
     const dy = e.clientY - d.y
     if (!d.moved && Math.hypot(dx, dy) < 4) return
@@ -203,11 +259,18 @@ function Stage({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onPointerLeave={release}
     >
       {view && (
         <div
           className={styles.world}
-          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}
+          style={
+            {
+              transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`,
+              // Tag names stay readable when zoomed out: never under 13 px on screen.
+              '--label-scale': Math.max(1, 13 / (17 * view.k)),
+            } as React.CSSProperties
+          }
           role="list"
           aria-label="Tags"
         >
@@ -216,12 +279,9 @@ function Stage({
               const t = (e.w - cloud.minW) / span
               const on = hot === null || e.a === hot || e.b === hot
               return (
-                <line
+                <path
                   key={`${e.a}:${e.b}`}
-                  x1={cloud.nodes[e.a].x}
-                  y1={cloud.nodes[e.a].y}
-                  x2={cloud.nodes[e.b].x}
-                  y2={cloud.nodes[e.b].y}
+                  d={arc(cloud.nodes[e.a], cloud.nodes[e.b])}
                   strokeWidth={1 + 7 * t}
                   strokeOpacity={hot === null ? 0.14 + 0.4 * t : on ? 0.35 + 0.5 * t : 0.04}
                 />
@@ -240,9 +300,8 @@ function Stage({
               <Ring
                 items={n.items}
                 radius={n.ring}
-                // Gentle: one turn in 100–160 s, neighbours turning opposite ways.
-                seconds={100 + (i % 4) * 20}
-                reverse={i % 2 === 1}
+                cx={n.x}
+                cy={n.y}
                 hiddenId={hiddenId}
                 onOpen={open}
                 onStale={onStale}
@@ -250,7 +309,6 @@ function Stage({
               />
               <span className={`${styles.label} glass`}>
                 {n.tag}
-                <span className={styles.count}>{n.count}</span>
               </span>
             </div>
           ))}
@@ -263,8 +321,8 @@ function Stage({
 const Ring = memo(function Ring({
   items,
   radius,
-  seconds,
-  reverse,
+  cx,
+  cy,
   hiddenId,
   onOpen,
   onStale,
@@ -272,8 +330,8 @@ const Ring = memo(function Ring({
 }: {
   items: ImageSummary[]
   radius: number
-  seconds: number
-  reverse: boolean
+  cx: number
+  cy: number
   hiddenId?: string
   onOpen: (item: ImageSummary, el: HTMLElement) => void
   onStale: (item: ImageSummary) => void
@@ -285,12 +343,11 @@ const Ring = memo(function Ring({
       className={styles.ring}
       role="list"
       aria-label={`Images tagged ${label}`}
-      style={
-        { '--dur': `${seconds}s`, '--dir': reverse ? 'reverse' : 'normal', '--counter': reverse ? 'normal' : 'reverse' } as React.CSSProperties
-      }
     >
       {items.map((item, i) => {
         const a = -Math.PI / 2 + (i / n) * 2 * Math.PI
+        const x = radius * Math.cos(a)
+        const y = radius * Math.sin(a)
         return (
           <button
             key={item.id}
@@ -298,11 +355,13 @@ const Ring = memo(function Ring({
             role="listitem"
             className={styles.thumb}
             data-image-id={item.id}
+            data-wx={(cx + x).toFixed(1)}
+            data-wy={(cy + y).toFixed(1)}
             aria-label={item.title || 'Untitled image'}
             // Each sits over the one before it, round the circle.
             style={{
-              left: radius * Math.cos(a) - THUMB / 2,
-              top: radius * Math.sin(a) - THUMB / 2,
+              left: x - THUMB / 2,
+              top: y - THUMB / 2,
               zIndex: i + 1,
               visibility: item.id === hiddenId ? 'hidden' : undefined,
             }}
