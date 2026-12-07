@@ -37,6 +37,8 @@ const TAGS = TAG_PLAN.map(([t]) => t)
 const DEVICES = ['iphone', 'ipad', 'mac']
 const TOTAL = 520
 const SAMPLE = 360
+const POOL = 80
+const LONE = new Set(['photo', 'pattern'])
 
 function rng(seed: number) {
   let s = seed >>> 0
@@ -53,11 +55,14 @@ function build(): ImageDetail[] {
   const tags: string[][] = pics.map(() => [])
 
   // Give each tag exactly its planned count among the newest SAMPLE images,
-  // preferring pictures it suits, then any others.
+  // preferring pictures it suits, then any others. Tags share a pool of POOL images,
+  // so most images carry two to four tags and the tags link up, as real ones do.
+  // LONE tags sit outside the pool, with no links, to show the outer ring.
   for (const [tag, count, suits] of TAG_PLAN) {
     const fit = [] as number[]
     const rest = [] as number[]
-    for (let i = 0; i < SAMPLE; i++) (suits.test(pics[i]) ? fit : rest).push(i)
+    const [from, to] = LONE.has(tag) ? [POOL, SAMPLE] : [0, POOL]
+    for (let i = from; i < to; i++) (suits.test(pics[i]) ? fit : rest).push(i)
     const shuffle = (xs: number[]) => xs.map((x) => [r(), x] as const).sort((a, b) => a[0] - b[0]).map((x) => x[1])
     for (const i of [...shuffle(fit), ...shuffle(rest)].slice(0, count)) tags[i].push(tag)
   }

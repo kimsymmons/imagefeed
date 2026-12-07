@@ -58,138 +58,158 @@ export function buildCloud(images: ImageSummary[]): Cloud {
   const edges = all.filter((e) => keep.has(e))
   const ws = edges.map((e) => e.w)
   const cloud = { nodes, edges, maxW: Math.max(1, ...ws), minW: Math.min(...ws, 1) }
-  spiral(nodes, all, edges)
   return cloud
 }
 
-const GOLDEN = Math.PI * (3 - Math.sqrt(5)) // 137.5°, the sunflower angle
 const GAP = 72 // clear space between neighbouring tags, px
+const LABEL_K = 0.4 // the zoom the whole cloud usually fits at; labels keep a readable size, so need more room when zoomed out
+
+/** Room a tag needs along its ring: its image ring or its name, whichever is wider, plus a gap. */
+function room(n: CloudNode) {
+  const label = (n.tag.length * 7 + 28) / LABEL_K
+  return Math.max(2 * n.reach, label) + GAP
+}
+
+export type Pt = { x: number; y: number; reach: number }
+export type Layout = { xs: number[]; ys: number[]; depth: number[]; radii: number[] }
+
+/** The tag with the most links shown, then the heaviest links: the default centre. */
+export function mostConnected({ nodes, edges }: Cloud): number {
+  let best = 0
+  let bestKey = -1
+  nodes.forEach((_, i) => {
+    let deg = 0
+    let w = 0
+    for (const e of edges) if (e.a === i || e.b === i) (deg++, (w += e.w))
+    const key = deg * 1e6 + w
+    if (key > bestKey) (best = i), (bestKey = key)
+  })
+  return best
+}
 
 /**
- * Golden-angle spiral (Vogel's sunflower): slot s sits at angle s × 137.5°, as close to the
- * centre as it can without touching a tag already placed.
+ * Rings of connection distance (Kim, 2026-12-07). The focus tag sits at the centre; the tags
+ * linked to it form the first ring; tags linked to those form the next, and so on. Tags with
+ * no path to the focus sit on the outermost ring.
  *
- * Which tag takes which slot is chosen in two steps. First a greedy pass: the best-linked tag
- * takes the centre, and each next slot goes to the tag most linked to the tags already near it.
- * Then the order is improved by swapping pairs of tags, keeping any swap that leaves fewer
- * links crossing (Kim, 2026-12-07: fewest overlapping lines), then shorter links.
+ * Within a ring each tag sits as near as it can to the angle of the tag that brought it in
+ * (its strongest link one ring inward), so links run outward and seldom cross.
  */
-function spiral(nodes: CloudNode[], pairs: CloudEdge[], shown: CloudEdge[]) {
+export function radial({ nodes, edges }: Cloud, focus: number): Layout {
   const n = nodes.length
-  if (!n) return
-  const w = Array.from({ length: n }, () => new Float64Array(n))
-  for (const e of pairs) w[e.a][e.b] = w[e.b][e.a] = e.w
-  const total = (i: number) => w[i].reduce((a, b) => a + b, 0)
-  const meanReach = nodes.reduce((a, x) => a + x.reach, 0) / n
-  const c = meanReach + GAP / 2 // spiral scale: one tag's footprint per √slot
+  const xs = new Array<number>(n).fill(0)
+  const ys = new Array<number>(n).fill(0)
+  const depth = new Array<number>(n).fill(-1)
+  const parent = new Array<number>(n).fill(-1)
+  if (!n) return { xs, ys, depth, radii: [] }
+  const adj = nodes.map(() => [] as { j: number; w: number }[])
+  for (const e of edges) adj[e.a].push({ j: e.b, w: e.w }), adj[e.b].push({ j: e.a, w: e.w })
 
-  // Positions for a given order: order[s] is the tag in slot s.
-  const place = (order: number[]) => {
-    const xs = new Float64Array(n)
-    const ys = new Float64Array(n)
-    for (let s = 0; s < n; s++) {
-      const node = nodes[order[s]]
-      const ux = Math.cos(s * GOLDEN)
-      const uy = Math.sin(s * GOLDEN)
-      let r = c * Math.sqrt(s)
-      for (let tries = 0; tries < 400; tries++) {
-        let clear = true
-        for (let t = 0; t < s; t++) {
-          const j = order[t]
-          if (Math.hypot(xs[j] - ux * r, ys[j] - uy * r) < nodes[j].reach + node.reach + GAP) {
-            clear = false
-            break
-          }
+  // Breadth-first from the focus; each tag's parent is its strongest link one ring inward.
+  depth[focus] = 0
+  let frontier = [focus]
+  const levels: number[][] = [[focus]]
+  while (frontier.length) {
+    const next: number[] = []
+    for (const i of frontier)
+      for (const { j } of adj[i])
+        if (depth[j] < 0) {
+          depth[j] = depth[i] + 1
+          next.push(j)
         }
-        if (clear) break
-        r += 8
-      }
-      xs[order[s]] = ux * r
-      ys[order[s]] = uy * r
+    for (const j of next) {
+      let best = -1
+      let bw = -1
+      for (const { j: k, w } of adj[j]) if (depth[k] === depth[j] - 1 && w > bw) (best = k), (bw = w)
+      parent[j] = best
     }
-    return { xs, ys }
+    if (next.length) levels.push(next)
+    frontier = next
+  }
+  const loose = nodes.map((_, i) => i).filter((i) => depth[i] < 0)
+  if (loose.length) {
+    loose.sort((a, b) => nodes[b].count - nodes[a].count)
+    loose.forEach((i) => (depth[i] = levels.length))
+    levels.push(loose)
   }
 
-  // Score: crossings of the links that are drawn first, then their weighted length.
-  const score = ({ xs, ys }: { xs: Float64Array; ys: Float64Array }) => {
-    let crossings = 0
-    for (let i = 0; i < shown.length; i++)
-      for (let j = i + 1; j < shown.length; j++) {
-        const e = shown[i]
-        const f = shown[j]
-        if (e.a === f.a || e.a === f.b || e.b === f.a || e.b === f.b) continue
-        if (cross(xs[e.a], ys[e.a], xs[e.b], ys[e.b], xs[f.a], ys[f.a], xs[f.b], ys[f.b])) crossings++
-      }
-    let length = 0
-    for (const e of shown) length += e.w * Math.hypot(xs[e.a] - xs[e.b], ys[e.a] - ys[e.b])
-    return crossings * 1e6 + length
-  }
+  const angle = new Array<number>(n).fill(0)
+  const radii: number[] = [0]
+  let prevR = 0
+  let prevReach = nodes[focus].reach
+  for (let k = 1; k < levels.length; k++) {
+    const ring = levels[k]
+    const maxReach = Math.max(...ring.map((i) => nodes[i].reach))
+    const span = ring.reduce((t, i) => t + room(nodes[i]), 0)
+    const r = Math.max(prevR + prevReach + maxReach + GAP * 1.5, span / (2 * Math.PI))
+    radii.push(r)
 
-  // Greedy starting order.
-  const order: number[] = []
-  const free = new Set(nodes.map((_, i) => i))
-  const start = place(nodes.map((_, i) => i)) // only used for rough distances below
-  for (let s = 0; s < n; s++) {
-    const gx = Math.cos(s * GOLDEN) * c * Math.sqrt(s)
-    const gy = Math.sin(s * GOLDEN) * c * Math.sqrt(s)
-    let best = -1
-    let bestScore = -1
-    for (const i of free) {
-      let sc = 0
-      if (!order.length) sc = total(i)
-      else for (const j of order) sc += w[i][j] / (1 + Math.hypot(start.xs[j] - gx, start.ys[j] - gy) / c)
-      if (sc > bestScore || (sc === bestScore && best >= 0 && nodes[i].count > nodes[best].count)) {
-        best = i
-        bestScore = sc
+    // Order: by the angle of each tag's parent; the first ring chains strongest links side by side.
+    let order: number[]
+    const want = new Map<number, number>()
+    if (k === 1) {
+      order = []
+      const left = new Set(ring)
+      let cur = ring.reduce((a, b) => (weight(adj, focus, b) > weight(adj, focus, a) ? b : a))
+      while (left.size) {
+        order.push(cur)
+        left.delete(cur)
+        if (!left.size) break
+        let nx = -1
+        let nw = -1
+        for (const j of left) {
+          const w = weight(adj, cur, j) * 10 + weight(adj, focus, j)
+          if (w > nw) (nx = j), (nw = w)
+        }
+        cur = nx
       }
+    } else {
+      for (const i of ring) want.set(i, parent[i] >= 0 ? angle[parent[i]] : 0)
+      order = [...ring].sort((a, b) => norm(want.get(a)!) - norm(want.get(b)!) || nodes[b].count - nodes[a].count)
     }
-    order.push(best)
-    free.delete(best)
-    // Keep rough positions current for the next slot's distances.
-    const p = place([...order, ...free])
-    start.xs.set(p.xs)
-    start.ys.set(p.ys)
-  }
 
-  // Improve by pair swaps until no swap helps (bounded).
-  let pos = place(order)
-  let current = score(pos)
-  for (let pass = 0; pass < 8; pass++) {
-    let improved = false
-    for (let a = 0; a < n; a++)
-      for (let b = a + 1; b < n; b++) {
-        ;[order[a], order[b]] = [order[b], order[a]]
-        const p = place(order)
-        const sc = score(p)
-        if (sc < current - 1e-6) {
-          current = sc
-          pos = p
-          improved = true
-        } else [order[a], order[b]] = [order[b], order[a]]
-      }
-    if (!improved) break
+    // Lay the ring out evenly, each tag given room in proportion to its size.
+    const widths = order.map((i) => room(nodes[i]) / r)
+    const spare = Math.max(0, 2 * Math.PI - widths.reduce((t, w) => t + w, 0)) / order.length
+    const base: number[] = []
+    let t = 0
+    order.forEach((_, idx) => {
+      if (idx) t += (widths[idx - 1] + widths[idx]) / 2 + spare
+      base.push(t)
+    })
+    // Turn the ring so tags sit as near their parents as they can (circular mean of the offsets).
+    let offset = -Math.PI / 2
+    if (k > 1 && want.size) {
+      let sx = 0
+      let sy = 0
+      order.forEach((i, idx) => {
+        const d = want.get(i)! - base[idx]
+        sx += Math.cos(d)
+        sy += Math.sin(d)
+      })
+      offset = Math.atan2(sy, sx)
+    } else if (k === 1) offset = -Math.PI / 2 - base[base.length - 1] / 2
+    order.forEach((i, idx) => {
+      angle[i] = base[idx] + offset
+      xs[i] = r * Math.cos(angle[i])
+      ys[i] = r * Math.sin(angle[i])
+    })
+    prevR = r
+    prevReach = maxReach
   }
-  nodes.forEach((node, i) => {
-    node.x = pos.xs[i]
-    node.y = pos.ys[i]
-  })
+  return { xs, ys, depth, radii }
 }
 
-/** Do segments p1–p2 and p3–p4 cross (proper intersection)? */
-function cross(x1: number, y1: number, x2: number, y2: number, x3: number, y3: number, x4: number, y4: number) {
-  const d = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-  const d1 = d(x3, y3, x4, y4, x1, y1)
-  const d2 = d(x3, y3, x4, y4, x2, y2)
-  const d3 = d(x1, y1, x2, y2, x3, y3)
-  const d4 = d(x1, y1, x2, y2, x4, y4)
-  return d1 * d2 < 0 && d3 * d4 < 0
+function weight(adj: { j: number; w: number }[][], a: number, b: number) {
+  return adj[a].find((x) => x.j === b)?.w ?? 0
 }
+const norm = (a: number) => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)
 
 /**
  * A link as a gentle arc, bowed away from the centre so the links read as orbits.
  * It starts and ends at the rings' outer edge rather than crossing into them.
  */
-export function arc(p: CloudNode, q: CloudNode, bend = 0.18): string {
+export function arc(p: Pt, q: Pt, bend = 0.18): string {
   const mx = (p.x + q.x) / 2
   const my = (p.y + q.y) / 2
   const dx = q.x - p.x
@@ -200,7 +220,7 @@ export function arc(p: CloudNode, q: CloudNode, bend = 0.18): string {
   if (nx * mx + ny * my < 0) (nx = -nx), (ny = -ny)
   const cx = mx + nx * len * bend
   const cy = my + ny * len * bend
-  const end = (o: CloudNode) => {
+  const end = (o: Pt) => {
     const ex = cx - o.x
     const ey = cy - o.y
     const d = Math.hypot(ex, ey) || 1
@@ -212,7 +232,7 @@ export function arc(p: CloudNode, q: CloudNode, bend = 0.18): string {
   return `M${f(ax)} ${f(ay)}Q${f(cx)} ${f(cy)} ${f(bx)} ${f(by)}`
 }
 
-export function bounds(nodes: CloudNode[]) {
+export function bounds(nodes: Pt[]) {
   if (!nodes.length) return { x: 0, y: 0, w: 1, h: 1 }
   const x0 = Math.min(...nodes.map((n) => n.x - n.reach))
   const y0 = Math.min(...nodes.map((n) => n.y - n.reach))

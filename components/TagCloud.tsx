@@ -1,7 +1,7 @@
 'use client'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, type ImageSummary } from '@/lib/api'
-import { arc, bounds, buildCloud, THUMB, type Cloud } from '@/lib/cloud'
+import { arc, bounds, buildCloud, mostConnected, radial, THUMB, type Cloud } from '@/lib/cloud'
 import { prefersReducedMotion } from '@/lib/motion'
 import styles from './TagCloud.module.css'
 
@@ -12,6 +12,7 @@ const FRESH_FOR = 50 * 60_000 // signed URLs last an hour; reload before they la
 
 const PULL_REACH = 72 // screen px around the pointer within which images are drawn in
 const PULL_MAX = 10 // the furthest an image moves, screen px
+const REFOCUS_MS = 900 // tags swing to their new rings
 
 let cache: { at: number; images: ImageSummary[] } | null = null
 
@@ -117,23 +118,80 @@ function Stage({
   const stage = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<View | null>(null)
   const [hot, setHot] = useState<number | null>(null)
-  const box = useMemo(() => bounds(cloud.nodes), [cloud])
+  const reduced = useMemo(() => prefersReducedMotion(), [])
 
-  // Fit the whole cloud on screen, and again on resize.
-  const fit = useCallback(() => {
+  // The focus tag sits at the centre; rings outward count links away from it (Kim, 2026-12-07).
+  // It starts as the most connected tag; clicking a tag's name moves that tag to the centre.
+  const [focus, setFocus] = useState(() => mostConnected(cloud))
+  const target = useMemo(() => radial(cloud, focus), [cloud, focus])
+  const box = useMemo(
+    () => bounds(cloud.nodes.map((n, i) => ({ x: target.xs[i], y: target.ys[i], reach: n.reach }))),
+    [cloud, target],
+  )
+
+  // Fit the whole cloud on screen, zoomed out, with room around it.
+  const fitFor = useCallback((b: typeof box): View | null => {
     const el = stage.current
-    if (!el) return
+    if (!el) return null
     const { width, height } = el.getBoundingClientRect()
-    // Open zoomed out, with room around the cloud (Kim, 2026-12-07).
     const pad = 96
-    const k = Math.min(0.8, (width - pad * 2) / box.w, (height - pad * 2) / box.h)
-    setView({ k, x: width / 2 - (box.x + box.w / 2) * k, y: height / 2 - (box.y + box.h / 2) * k })
-  }, [box])
+    const k = Math.min(0.8, (width - pad * 2) / b.w, (height - pad * 2) / b.h)
+    return { k, x: width / 2 - (b.x + b.w / 2) * k, y: height / 2 - (b.y + b.h / 2) * k }
+  }, [])
+  const boxRef = useRef(box)
+  boxRef.current = box
   useLayoutEffect(() => {
+    const fit = () => setView(fitFor(boxRef.current))
     fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
-  }, [fit])
+  }, [fitFor])
+
+  // Positions on screen move to the new layout, swinging round the centre, and the view refits.
+  const [pos, setPos] = useState(() => ({ xs: target.xs, ys: target.ys }))
+  const posRef = useRef(pos)
+  posRef.current = pos
+  const viewNow = useRef(view)
+  viewNow.current = view
+  useEffect(() => {
+    const from = posRef.current
+    const vFrom = viewNow.current
+    const vTo = fitFor(box)
+    if (from.xs === target.xs) return
+    if (reduced) {
+      setPos({ xs: target.xs, ys: target.ys })
+      if (vTo) setView(vTo)
+      return
+    }
+    const polar = (x: number, y: number) => [Math.hypot(x, y), Math.atan2(y, x)]
+    const a = from.xs.map((x, i) => polar(x, from.ys[i]))
+    const b = target.xs.map((x, i) => polar(x, target.ys[i]))
+    const t0 = performance.now()
+    let raf = 0
+    const step = (now: number) => {
+      const t = Math.min(1, (now - t0) / REFOCUS_MS)
+      const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2 // ease in-out
+      const xs: number[] = []
+      const ys: number[] = []
+      a.forEach(([r0, t0a], i) => {
+        const [r1, t1] = b[i]
+        let d = t1 - t0a
+        if (d > Math.PI) d -= 2 * Math.PI
+        if (d < -Math.PI) d += 2 * Math.PI
+        const r = r0 + (r1 - r0) * e
+        const th = (r0 < 1 ? t1 : r1 < 1 ? t0a : t0a + d * e)
+        xs.push(r * Math.cos(th))
+        ys.push(r * Math.sin(th))
+      })
+      setPos({ xs, ys })
+      if (vFrom && vTo) setView({ k: vFrom.k + (vTo.k - vFrom.k) * e, x: vFrom.x + (vTo.x - vFrom.x) * e, y: vFrom.y + (vTo.y - vFrom.y) * e })
+      if (t < 1) raf = requestAnimationFrame(step)
+      else setPos({ xs: target.xs, ys: target.ys })
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target])
 
   // Wheel or two-finger scroll pans; pinch (ctrl + wheel) zooms about the pointer.
   useEffect(() => {
@@ -177,9 +235,11 @@ function Stage({
         const wy = (clientY - r.top - v.y) / v.k
         const reach = PULL_REACH / v.k
         const next = new Set<HTMLElement>()
-        el.querySelectorAll<HTMLElement>('[data-wx]').forEach((t) => {
-          const dx = wx - Number(t.dataset.wx)
-          const dy = wy - Number(t.dataset.wy)
+        el.querySelectorAll<HTMLElement>('[data-rx]').forEach((t) => {
+          const node = t.closest<HTMLElement>('[data-nx]')
+          if (!node) return
+          const dx = wx - Number(node.dataset.nx) - Number(t.dataset.rx)
+          const dy = wy - Number(node.dataset.ny) - Number(t.dataset.ry)
           const d = Math.hypot(dx, dy)
           if (d >= reach) return
           // Strongest close in, fading to nothing at the edge; never more than PULL_MAX on screen.
@@ -200,8 +260,6 @@ function Stage({
   useEffect(() => {
     if (paused) release()
   }, [paused, release])
-  const reduced = useMemo(() => prefersReducedMotion(), [])
-
   // Drag the ground to pan. Drags that start on an image still pan once they move.
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const onPointerDown = (e: React.PointerEvent) => {
@@ -275,13 +333,20 @@ function Stage({
           aria-label="Tags"
         >
           <svg className={styles.links} aria-hidden="true">
+            {/* Faint rings mark one, two, three links from the centre. */}
+            {target.radii.slice(1).map((r, k) => (
+              <circle key={k} className={styles.guide} cx={0} cy={0} r={r} />
+            ))}
             {cloud.edges.map((e) => {
               const t = (e.w - cloud.minW) / span
               const on = hot === null || e.a === hot || e.b === hot
               return (
                 <path
                   key={`${e.a}:${e.b}`}
-                  d={arc(cloud.nodes[e.a], cloud.nodes[e.b])}
+                  d={arc(
+                    { x: pos.xs[e.a], y: pos.ys[e.a], reach: cloud.nodes[e.a].reach },
+                    { x: pos.xs[e.b], y: pos.ys[e.b], reach: cloud.nodes[e.b].reach },
+                  )}
                   // Quiet by default (Kim, 2026-12-07): hairline to 2.5 px.
                   strokeWidth={0.75 + 1.75 * t}
                   strokeOpacity={hot === null ? 0.08 + 0.22 * t : on ? 0.25 + 0.35 * t : 0.03}
@@ -294,26 +359,30 @@ function Stage({
               key={n.tag}
               role="listitem"
               className={styles.node}
-              style={{ left: n.x, top: n.y, opacity: linked && !linked.has(i) ? 0.25 : 1 }}
+              data-nx={pos.xs[i].toFixed(1)}
+              data-ny={pos.ys[i].toFixed(1)}
+              style={{ left: pos.xs[i], top: pos.ys[i], opacity: linked && !linked.has(i) ? 0.25 : 1 }}
             >
               <Ring
                 items={n.items}
                 radius={n.ring}
-                cx={n.x}
-                cy={n.y}
                 hiddenId={hiddenId}
                 onOpen={open}
                 onStale={onStale}
                 label={n.tag}
               />
-              {/* Hovering the name, not the images, dims the unrelated tags. */}
-              <span
+              {/* Hovering the name, not the images, dims the unrelated tags; clicking it recentres. */}
+              <button
+                type="button"
                 className={`${styles.label} glass`}
+                aria-pressed={i === focus}
+                aria-label={i === focus ? `${n.tag}, at the centre` : `Move ${n.tag} to the centre`}
                 onPointerEnter={() => setHot(i)}
                 onPointerLeave={() => setHot((h) => (h === i ? null : h))}
+                onClick={() => { if (drag.current?.moved) return; setHot(null); setFocus(i) }}
               >
                 {n.tag}
-              </span>
+              </button>
             </div>
           ))}
         </div>
@@ -325,8 +394,6 @@ function Stage({
 const Ring = memo(function Ring({
   items,
   radius,
-  cx,
-  cy,
   hiddenId,
   onOpen,
   onStale,
@@ -334,8 +401,6 @@ const Ring = memo(function Ring({
 }: {
   items: ImageSummary[]
   radius: number
-  cx: number
-  cy: number
   hiddenId?: string
   onOpen: (item: ImageSummary, el: HTMLElement) => void
   onStale: (item: ImageSummary) => void
@@ -359,8 +424,8 @@ const Ring = memo(function Ring({
             role="listitem"
             className={styles.thumb}
             data-image-id={item.id}
-            data-wx={(cx + x).toFixed(1)}
-            data-wy={(cy + y).toFixed(1)}
+            data-rx={x.toFixed(1)}
+            data-ry={y.toFixed(1)}
             aria-label={item.title || 'Untitled image'}
             // Each sits over the one before it, round the circle.
             style={{
