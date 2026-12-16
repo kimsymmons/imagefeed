@@ -14,6 +14,7 @@ const PULL_REACH = 72 // screen px around the pointer within which images are dr
 const PULL_MAX = 10 // the furthest an image moves, screen px
 const REFOCUS_MS = 900 // tags swing to their new rings
 const BIG = 2 // a ring under the pointer doubles
+const PICK_ZOOM = 2 // a picked tag: the view zooms in twice as far
 const PUSH_GAP = 24 // clear space kept round an enlarged ring, px
 
 let cache: { at: number; images: ImageSummary[] } | null = null
@@ -128,6 +129,18 @@ function Stage({
   // The focus tag sits at the centre; rings outward count links away from it (Kim, 2026-12-07).
   // It starts as the most connected tag; clicking a tag's name moves that tag to the centre.
   const [focus, setFocus] = useState(() => mostConnected(cloud))
+  // Clicking a tag picks it (Kim, 2026-12-16): it comes to the centre, the view zooms in twice as far,
+  // and tags not linked to it directly are muted and disabled. Clicking it again, or Esc, goes back.
+  const [picked, setPicked] = useState(false)
+  const near = useMemo(() => {
+    const s = new Set([focus])
+    for (const e of cloud.edges) {
+      if (e.a === focus) s.add(e.b)
+      if (e.b === focus) s.add(e.a)
+    }
+    return s
+  }, [cloud, focus])
+  const off = (i: number) => picked && !near.has(i)
   const target = useMemo(() => radial(cloud, focus), [cloud, focus])
   const box = useMemo(
     () => bounds(cloud.nodes.map((n, i) => ({ x: target.xs[i], y: target.ys[i], reach: n.reach }))),
@@ -135,18 +148,22 @@ function Stage({
   )
 
   // Fit the whole cloud on screen, zoomed out, with room around it.
-  const fitFor = useCallback((b: typeof box): View | null => {
+  const fitFor = useCallback((b: typeof box, zoomed = false): View | null => {
     const el = stage.current
     if (!el) return null
     const { width, height } = el.getBoundingClientRect()
     const pad = 96
     const k = Math.min(0.8, (width - pad * 2) / b.w, (height - pad * 2) / b.h)
+    // Picked: twice as close, the picked tag (always at 0,0) in the middle of the screen.
+    if (zoomed) return { k: k * PICK_ZOOM, x: width / 2, y: height / 2 }
     return { k, x: width / 2 - (b.x + b.w / 2) * k, y: height / 2 - (b.y + b.h / 2) * k }
   }, [])
+  const pickedRef = useRef(picked)
+  pickedRef.current = picked
   const boxRef = useRef(box)
   boxRef.current = box
   useLayoutEffect(() => {
-    const fit = () => setView(fitFor(boxRef.current))
+    const fit = () => setView(fitFor(boxRef.current, pickedRef.current))
     fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
@@ -161,8 +178,7 @@ function Stage({
   useEffect(() => {
     const from = posRef.current
     const vFrom = viewNow.current
-    const vTo = fitFor(box)
-    if (from.xs === target.xs) return
+    const vTo = fitFor(box, picked)
     if (reduced) {
       setPos({ xs: target.xs, ys: target.ys })
       if (vTo) setView(vTo)
@@ -196,7 +212,19 @@ function Stage({
     raf = requestAnimationFrame(step)
     return () => cancelAnimationFrame(raf)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target])
+  }, [target, picked])
+
+  // Esc leaves the picked view (only while it is open, so Esc still means Back elsewhere).
+  useEffect(() => {
+    if (!picked || paused) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setPicked(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [picked, paused])
 
   // Wheel or two-finger scroll pans; pinch (ctrl + wheel) zooms about the pointer.
   useEffect(() => {
@@ -246,7 +274,7 @@ function Stage({
         if (cur !== null && Math.hypot(wx - sh.xs[cur], wy - sh.ys[cur]) < cloudRef.current.nodes[cur].reach * BIG) inside = cur
         else
           cloudRef.current.nodes.forEach((n, i) => {
-            if (inside === null && Math.hypot(wx - sh.xs[i], wy - sh.ys[i]) < n.reach) inside = i
+            if (inside === null && !offRef.current(i) && Math.hypot(wx - sh.xs[i], wy - sh.ys[i]) < n.reach) inside = i
           })
         if (inside !== cur) setBig(inside)
 
@@ -343,6 +371,8 @@ function Stage({
   const shownRef = useRef(shown)
   shownRef.current = shown
   const bigRef = useRef(big)
+  const offRef = useRef(off)
+  offRef.current = off
   bigRef.current = big
 
   const linked = useMemo(() => {
@@ -386,6 +416,7 @@ function Stage({
             {cloud.edges.map((e) => {
               const t = (e.w - cloud.minW) / span
               const on = hot === null || e.a === hot || e.b === hot
+              const away = picked && e.a !== focus && e.b !== focus
               return (
                 <path
                   key={`${e.a}:${e.b}`}
@@ -395,7 +426,7 @@ function Stage({
                   )}
                   // Quiet by default (Kim, 2026-12-07): hairline to 2.5 px.
                   strokeWidth={0.5 + 1 * t}
-                  strokeOpacity={hot === null ? 0.025 + 0.06 * t : on ? 0.15 + 0.25 * t : 0.01}
+                  strokeOpacity={away ? 0.008 : hot === null ? 0.025 + 0.06 * t : on ? 0.15 + 0.25 * t : 0.01}
                 />
               )
             })}
@@ -409,11 +440,13 @@ function Stage({
               data-ny={shown.ys[i].toFixed(1)}
               data-s={i === big ? BIG : 1}
               data-big={i === big ? '' : undefined}
+              data-off={off(i) ? '' : undefined}
+              aria-disabled={off(i) || undefined}
               style={{
                 left: pos.xs[i],
                 top: pos.ys[i],
                 translate: `${push.dx[i].toFixed(1)}px ${push.dy[i].toFixed(1)}px`,
-                opacity: linked && !linked.has(i) ? 0.25 : 1,
+                opacity: off(i) ? 0.12 : linked && !linked.has(i) ? 0.25 : 1,
               }}
             >
               <Ring
@@ -428,11 +461,19 @@ function Stage({
               <button
                 type="button"
                 className={`${styles.label} glass`}
-                aria-pressed={i === focus}
+                aria-pressed={picked && i === focus}
+                data-centre={i === focus ? '' : undefined}
                 aria-label={i === focus ? `${n.tag}, at the centre` : `Move ${n.tag} to the centre`}
                 onPointerEnter={() => setHot(i)}
                 onPointerLeave={() => setHot((h) => (h === i ? null : h))}
-                onClick={() => { if (drag.current?.moved) return; setHot(null); setFocus(i) }}
+                onClick={() => {
+                  if (drag.current?.moved) return
+                  setHot(null)
+                  setBig(null)
+                  if (picked && i === focus) return setPicked(false)
+                  setFocus(i)
+                  setPicked(true)
+                }}
               >
                 {n.tag}
               </button>
