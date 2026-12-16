@@ -14,8 +14,11 @@
   transition: stroke-opacity 450ms var(--effects);
 }
 
-.node { position: absolute; width: 0; height: 0; transition: opacity 450ms var(--effects); }
-.ring { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.node { position: absolute; width: 0; height: 0; transition: opacity 450ms var(--effects), translate 420ms var(--ease-slow-spatial); }
+.ring { position: absolute; left: 0; top: 0; width: 0; height: 0; transition: scale 420ms var(--ease-slow-spatial); }
+/* Pointer inside the ring: it doubles in size; neighbours are pushed clear in script. */
+.node[data-big] { z-index: 20; }
+.node[data-big] .ring { scale: 2; }
 
 /* Still until the pointer passes; then drawn gently towards it and eased back (translate set in script). */
 .thumb {

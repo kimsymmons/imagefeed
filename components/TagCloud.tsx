@@ -13,6 +13,8 @@ const FRESH_FOR = 50 * 60_000 // signed URLs last an hour; reload before they la
 const PULL_REACH = 72 // screen px around the pointer within which images are drawn in
 const PULL_MAX = 10 // the furthest an image moves, screen px
 const REFOCUS_MS = 900 // tags swing to their new rings
+const BIG = 2 // a ring under the pointer doubles
+const PUSH_GAP = 24 // clear space kept round an enlarged ring, px
 
 let cache: { at: number; images: ImageSummary[] } | null = null
 
@@ -118,6 +120,9 @@ function Stage({
   const stage = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<View | null>(null)
   const [hot, setHot] = useState<number | null>(null)
+  const [big, setBig] = useState<number | null>(null)
+  const cloudRef = useRef(cloud)
+  cloudRef.current = cloud
   const reduced = useMemo(() => prefersReducedMotion(), [])
 
   // The focus tag sits at the centre; rings outward count links away from it (Kim, 2026-12-07).
@@ -234,12 +239,24 @@ function Stage({
         const wx = (clientX - r.left - v.x) / v.k
         const wy = (clientY - r.top - v.y) / v.k
         const reach = PULL_REACH / v.k
+        // Inside a ring? The enlarged one keeps hold until the pointer leaves its larger circle.
+        const sh = shownRef.current
+        const cur = bigRef.current
+        let inside: number | null = null
+        if (cur !== null && Math.hypot(wx - sh.xs[cur], wy - sh.ys[cur]) < cloudRef.current.nodes[cur].reach * BIG) inside = cur
+        else
+          cloudRef.current.nodes.forEach((n, i) => {
+            if (inside === null && Math.hypot(wx - sh.xs[i], wy - sh.ys[i]) < n.reach) inside = i
+          })
+        if (inside !== cur) setBig(inside)
+
         const next = new Set<HTMLElement>()
         el.querySelectorAll<HTMLElement>('[data-rx]').forEach((t) => {
           const node = t.closest<HTMLElement>('[data-nx]')
           if (!node) return
-          const dx = wx - Number(node.dataset.nx) - Number(t.dataset.rx)
-          const dy = wy - Number(node.dataset.ny) - Number(t.dataset.ry)
+          const sc = Number(node.dataset.s) || 1
+          const dx = wx - Number(node.dataset.nx) - Number(t.dataset.rx) * sc
+          const dy = wy - Number(node.dataset.ny) - Number(t.dataset.ry) * sc
           const d = Math.hypot(dx, dy)
           if (d >= reach) return
           // Strongest close in, fading to nothing at the edge; never more than PULL_MAX on screen.
@@ -299,6 +316,35 @@ function Stage({
     [onOpen],
   )
 
+  // Pointer inside a ring (Kim, 2026-12-16): that tag doubles and its neighbours make room.
+  const push = useMemo(() => {
+    const dx = new Array<number>(cloud.nodes.length).fill(0)
+    const dy = new Array<number>(cloud.nodes.length).fill(0)
+    if (big === null) return { dx, dy }
+    const bx = pos.xs[big]
+    const by = pos.ys[big]
+    const R = cloud.nodes[big].reach * BIG
+    cloud.nodes.forEach((n, j) => {
+      if (j === big) return
+      const vx = pos.xs[j] - bx
+      const vy = pos.ys[j] - by
+      const d = Math.hypot(vx, vy) || 1
+      const need = R + n.reach + PUSH_GAP
+      if (d >= need) return
+      dx[j] = (vx / d) * (need - d)
+      dy[j] = (vy / d) * (need - d)
+    })
+    return { dx, dy }
+  }, [big, pos, cloud])
+  const shown = useMemo(
+    () => ({ xs: pos.xs.map((x, i) => x + push.dx[i]), ys: pos.ys.map((y, i) => y + push.dy[i]) }),
+    [pos, push],
+  )
+  const shownRef = useRef(shown)
+  shownRef.current = shown
+  const bigRef = useRef(big)
+  bigRef.current = big
+
   const linked = useMemo(() => {
     if (hot === null) return null
     const s = new Set([hot])
@@ -317,7 +363,7 @@ function Stage({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      onPointerLeave={release}
+      onPointerLeave={() => (release(), setBig(null))}
     >
       {view && (
         <div
@@ -344,8 +390,8 @@ function Stage({
                 <path
                   key={`${e.a}:${e.b}`}
                   d={arc(
-                    { x: pos.xs[e.a], y: pos.ys[e.a], reach: cloud.nodes[e.a].reach },
-                    { x: pos.xs[e.b], y: pos.ys[e.b], reach: cloud.nodes[e.b].reach },
+                    { x: shown.xs[e.a], y: shown.ys[e.a], reach: cloud.nodes[e.a].reach * (e.a === big ? BIG : 1) },
+                    { x: shown.xs[e.b], y: shown.ys[e.b], reach: cloud.nodes[e.b].reach * (e.b === big ? BIG : 1) },
                   )}
                   // Quiet by default (Kim, 2026-12-07): hairline to 2.5 px.
                   strokeWidth={0.5 + 1 * t}
@@ -359,9 +405,16 @@ function Stage({
               key={n.tag}
               role="listitem"
               className={styles.node}
-              data-nx={pos.xs[i].toFixed(1)}
-              data-ny={pos.ys[i].toFixed(1)}
-              style={{ left: pos.xs[i], top: pos.ys[i], opacity: linked && !linked.has(i) ? 0.25 : 1 }}
+              data-nx={shown.xs[i].toFixed(1)}
+              data-ny={shown.ys[i].toFixed(1)}
+              data-s={i === big ? BIG : 1}
+              data-big={i === big ? '' : undefined}
+              style={{
+                left: pos.xs[i],
+                top: pos.ys[i],
+                translate: `${push.dx[i].toFixed(1)}px ${push.dy[i].toFixed(1)}px`,
+                opacity: linked && !linked.has(i) ? 0.25 : 1,
+              }}
             >
               <Ring
                 items={n.items}
