@@ -348,8 +348,8 @@ function Stage({
                     { x: pos.xs[e.b], y: pos.ys[e.b], reach: cloud.nodes[e.b].reach },
                   )}
                   // Quiet by default (Kim, 2026-12-07): hairline to 2.5 px.
-                  strokeWidth={0.75 + 1.75 * t}
-                  strokeOpacity={hot === null ? 0.08 + 0.22 * t : on ? 0.25 + 0.35 * t : 0.03}
+                  strokeWidth={0.5 + 1 * t}
+                  strokeOpacity={hot === null ? 0.025 + 0.06 * t : on ? 0.15 + 0.25 * t : 0.01}
                 />
               )
             })}
