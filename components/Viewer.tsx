@@ -6,6 +6,7 @@ import { Rail } from './Rail'
 import { SearchPill } from './SearchPill'
 import { KeyHint } from './KeyHint'
 import { Detail, type DetailTarget } from './Detail'
+import { TagCloud } from './TagCloud'
 import styles from './Viewer.module.css'
 
 const PAGE = 60
@@ -14,10 +15,16 @@ const FIVE_MIN = 5 * 60_000
 function imageParam(): string | null {
   return new URLSearchParams(location.search).get('image')
 }
-function urlWith(image: string | null) {
+type View = 'feed' | 'tags'
+function viewParam(): View {
+  return new URLSearchParams(location.search).get('view') === 'tags' ? 'tags' : 'feed'
+}
+function urlWith(image: string | null, view?: View) {
   const p = new URLSearchParams(location.search)
   if (image) p.set('image', image)
   else p.delete('image')
+  if (view === 'tags') p.set('view', 'tags')
+  else if (view === 'feed') p.delete('view')
   const s = p.toString()
   return `${location.pathname}${s ? `?${s}` : ''}`
 }
@@ -39,6 +46,20 @@ export function Viewer() {
   const [query, setQuery] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+
+  // Feed or tag cloud. Kept in the URL (?view=tags) so a reload or bookmark returns to it.
+  const [view, setView] = useState<View>('feed')
+  useEffect(() => setView(viewParam()), [])
+  const viewRef = useRef(view)
+  viewRef.current = view
+  const feedScroll = useRef(0)
+  const switchView = useCallback((next: View) => {
+    if (next === viewRef.current) return
+    if (next === 'tags') feedScroll.current = window.scrollY
+    history.replaceState(history.state, '', urlWith(imageParam(), next))
+    setView(next)
+    if (next === 'feed') requestAnimationFrame(() => window.scrollTo({ top: feedScroll.current }))
+  }, [])
 
   const [hint, setHint] = useState({ label: '', n: 0 })
   const flash = (label: string) => setHint((h) => ({ label, n: h.n + 1 }))
@@ -161,33 +182,55 @@ export function Viewer() {
         }
         return
       }
-      if ((e.key === 's' || e.key === 'S') && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const plain = !typing && !e.metaKey && !e.ctrlKey && !e.altKey
+      if ((e.key === 't' || e.key === 'T') && plain && !detailRef.current) {
+        e.preventDefault()
+        switchView(viewRef.current === 'tags' ? 'feed' : 'tags')
+        flash('T')
+        return
+      }
+      if ((e.key === 's' || e.key === 'S') && plain) {
         e.preventDefault()
         if (detailRef.current) backRef.current()
-        const input = searchRef.current
-        if (input) {
+        const fromTags = viewRef.current === 'tags'
+        switchView('feed')
+        const focus = () => {
+          const input = searchRef.current
+          if (!input) return
           input.focus()
           const end = input.value.length
           input.setSelectionRange(end, end)
         }
+        // From the tag cloud the pill is still hidden this frame; focus once it shows.
+        if (fromTags) requestAnimationFrame(focus)
+        else focus()
         flash('S')
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  }, [switchView])
 
   const goFeed = () => {
     setQuery('')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    if (view === 'tags') {
+      feedScroll.current = 0
+      switchView('feed')
+    } else window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   return (
     <>
       <KeyHint label={hint.label} n={hint.n} />
       <div className={styles.shell} inert={detail && !closing ? true : undefined} aria-hidden={detail && !closing ? true : undefined}>
-        <Rail onFeed={goFeed} feedActive={false} />
-        <main className={styles.main} data-feed>
+        <Rail
+          onFeed={goFeed}
+          feedActive={false}
+          onTags={() => switchView(view === 'tags' ? 'feed' : 'tags')}
+          tagsActive={view === 'tags'}
+        />
+        {view === 'tags' && <TagCloud onOpen={(it, el) => open(it, el)} hiddenId={detail?.item.id} paused={!!detail} />}
+        <main className={styles.main} data-feed hidden={view === 'tags'}>
           {(items.length > 0 || (busy && !error)) && (
             <Masonry
               items={items}
@@ -221,7 +264,7 @@ export function Viewer() {
         )}
         <SearchPill
           ref={searchRef}
-          hidden={!!detail}
+          hidden={!!detail || view === 'tags'}
           value={query}
           focused={searchFocused}
           onChange={setQuery}
@@ -239,6 +282,7 @@ export function Viewer() {
           closing={closing}
           onBack={back}
           onOpenRelated={(it, el) => open(it, el, true)}
+          returnScope={view === 'tags' ? '[data-cloud]' : '[data-feed]'}
           onClosed={() => {
             setDetail(null)
             setClosing(false)
